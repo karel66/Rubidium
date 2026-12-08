@@ -18,7 +18,17 @@ public static class RubidiumHostExtensions
     /// </summary>
     public static Logger AddRubidiumLogging(this HostApplicationBuilder builder, string baseDirectory)
     {
-        var options = builder.Configuration.GetSection(FileLoggingOptions.SectionPath).Get<FileLoggingOptions>() ?? new();
+        FileLoggingOptions options;
+        try
+        {
+            options = builder.Configuration.GetSection(FileLoggingOptions.SectionPath).Get<FileLoggingOptions>() ?? new();
+        }
+        catch (InvalidOperationException ex)
+        {
+            // There is no log file yet, so say exactly which section is wrong.
+            throw new InvalidOperationException(
+                $"The {FileLoggingOptions.SectionPath} settings are invalid, so no log file could be started: {ex.Message} {ex.InnerException?.Message}".TrimEnd(), ex);
+        }
         var logger = FileLogging.CreateLogger(options, baseDirectory, writeToConsole: builder.Environment.IsDevelopment());
         builder.Logging.ClearProviders();
         builder.Services.AddSerilog(logger, dispose: false);

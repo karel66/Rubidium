@@ -7,11 +7,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Ship the install scripts next to the exe. -->
-    <None Update="deploy\*.ps1" CopyToOutputDirectory="Never" CopyToPublishDirectory="PreserveNewest" Link="%(Filename)%(Extension)" />
-  </ItemGroup>
-
-  <ItemGroup>
     <InternalsVisibleTo Include="Rubidium.Tests" />
   </ItemGroup>
 

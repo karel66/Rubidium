@@ -43,28 +43,37 @@ public sealed class ScheduleRunner(Schedule schedule, ActionInvoker invoker, Tim
     {
         var next = schedule.GetNextOccurrence(timeProvider.GetUtcNow());
         logger.LogInformation("[{Schedule}] Started: {Cron} -> GET {Url}, time zone {TimeZone}; next run {Next}",
-            schedule.Name, schedule.CronText, schedule.Url.AbsoluteUri, schedule.TimeZone.Id, Format(next));
+            schedule.Name, schedule.CronText, schedule.LogUrl, schedule.TimeZone.Id, Format(next));
 
         while (next is not null && WaitUntil(next.Value, stopping))
         {
+            var ran = next.Value;
             try
             {
                 var result = invoker.Invoke(schedule, stopping);
 
                 var now = timeProvider.GetUtcNow();
-                var skipped = CountSkipped(next.Value, now);
-                next = schedule.GetNextOccurrence(now);
+                var skipped = CountSkipped(ran, now);
+                next = NextAfter(ran, now);
 
                 if (result.IsSuccess)
                     logger.LogInformation("[{Schedule}] GET {Url} -> {Status} in {Duration} ms; next run {Next}",
-                        schedule.Name, schedule.Url.AbsoluteUri, (int)result.StatusCode!, Milliseconds(result.Duration), Format(next));
+                        schedule.Name, schedule.LogUrl, (int)result.StatusCode!, Milliseconds(result.Duration), Format(next));
                 else
                     logger.LogError("[{Schedule}] GET {Url} failed after {Duration} ms: {Error}; next run {Next}",
-                        schedule.Name, schedule.Url.AbsoluteUri, Milliseconds(result.Duration), result.Error, Format(next));
+                        schedule.Name, schedule.LogUrl, Milliseconds(result.Duration), result.Error, Format(next));
 
                 if (skipped > 0)
-                    logger.LogWarning("[{Schedule}] The run took {Duration} ms, so {Skipped} scheduled run(s) were skipped.",
-                        schedule.Name, Milliseconds(result.Duration), skipped);
+                {
+                    // The duration comes from a monotonic timer, so it only covers the run itself. If the run alone
+                    // didn't reach the following occurrence, the wall clock jumped (clock change, resume from sleep).
+                    if (CountSkipped(ran, ran + result.Duration) > 0)
+                        logger.LogWarning("[{Schedule}] The run took {Duration} ms, so {Skipped} scheduled run(s) were skipped.",
+                            schedule.Name, Milliseconds(result.Duration), skipped);
+                    else
+                        logger.LogWarning("[{Schedule}] The system clock moved forward (clock change or resume from sleep), so {Skipped} scheduled run(s) were skipped.",
+                            schedule.Name, skipped);
+                }
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
@@ -74,9 +83,9 @@ public sealed class ScheduleRunner(Schedule schedule, ActionInvoker invoker, Tim
             catch (Exception ex)
             {
                 // An exception escaping a raw thread would crash the whole service, so log it and keep going.
-                next = schedule.GetNextOccurrence(timeProvider.GetUtcNow());
+                next = NextAfter(ran, timeProvider.GetUtcNow());
                 logger.LogError(ex, "[{Schedule}] Unexpected error calling {Url}; next run {Next}",
-                    schedule.Name, schedule.Url.AbsoluteUri, Format(next));
+                    schedule.Name, schedule.LogUrl, Format(next));
             }
         }
 
@@ -110,6 +119,13 @@ public sealed class ScheduleRunner(Schedule schedule, ActionInvoker invoker, Tim
         }
         return false;
     }
+
+    /// <summary>
+    /// Next occurrence after the one just run. Counting from the later of the two times means a clock stepped back
+    /// during or after the run can never return the same occurrence again.
+    /// </summary>
+    private DateTimeOffset? NextAfter(DateTimeOffset ran, DateTimeOffset now) =>
+        schedule.GetNextOccurrence(now > ran ? now : ran);
 
     /// <summary>Occurrences after the one just run, up to and including <paramref name="now"/>.</summary>
     private int CountSkipped(DateTimeOffset ran, DateTimeOffset now) =>

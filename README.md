@@ -90,12 +90,14 @@ Rubidium writes to rolling text files, not the Event Log.
 | Setting | Default | Meaning |
 |---|---|---|
 | `Directory` | `logs` | Log folder. A relative path is taken from the folder of `Rubidium.exe`. Environment variables are expanded, e.g. `%ProgramData%\Rubidium\logs`. Created if missing. |
-| `MinimumLevel` | `Information` | `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. |
-| `RollingInterval` | `Day` | When to start a new file: `Infinite`, `Year`, `Month`, `Day`, `Hour` or `Minute`. |
+| `MinimumLevel` | `Information` | `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. Framework messages (.NET hosting, HTTP client) are kept at `Warning` and above even at lower levels. |
+| `RollingInterval` | `Day` | When to start a new file: `Year`, `Month`, `Day`, `Hour` or `Minute`. `Infinite` keeps one file, `rubidium.log`, split only by the size limit. |
 | `RetainedFileCount` | `31` | Number of files kept; older ones are deleted. |
 | `FileSizeLimitMB` | `50` | A new file is started early when the current one reaches this size. |
 
-Files are named `rubidium-20261208.log` (with `_001`, `_002`, … when the size limit splits a day). Example lines:
+Files are named `rubidium-20261208.log` (with `_001`, `_002`, … when the size limit splits a day).
+URLs in log lines have secrets removed: the `user:password@` part is dropped and every query value is shown
+as `***` (e.g. `https://app.local/run?apiKey=***`). The real URL is still the one called. Example lines:
 
 ```
 2026-12-08 02:00:00.214 +01:00 [INF] [nightly-sync] GET https://app.local/jobs/sync -> 200 in 212 ms; next run 2026-12-09 02:00:00 +01:00
@@ -104,7 +106,9 @@ Files are named `rubidium-20261208.log` (with `_001`, `_002`, … when the size 
 ```
 
 If the settings are invalid or the log folder can't be written, the service doesn't start. Configuration
-errors are written to the log file, all of them at once.
+errors are written to the log file, all of them at once. Errors in the `Logging` section itself (a value that
+can't be read, such as `"MinimumLevel": "Info"`) and an unwritable log folder happen before there is a log
+file; see Troubleshooting.
 
 ## Build and test
 
@@ -130,27 +134,53 @@ dotnet run
    dotnet publish Rubidium\Rubidium.csproj -c Release -r win-x64 --self-contained -p:PublishSingleFile=true -o C:\Services\Rubidium
    ```
 
-   The folder then holds `Rubidium.exe`, `appsettings.json` and the two install scripts.
+   The folder then holds `Rubidium.exe` and `appsettings.json`.
 
 2. Edit `C:\Services\Rubidium\appsettings.json` and enable at least one schedule.
 
-3. In an elevated PowerShell, install and start the service:
+3. In an elevated PowerShell, create the service, run it as the virtual account `NT SERVICE\Rubidium`, and set
+   it to restart 1 minute after a crash (twice; the count resets after a day):
 
    ```powershell
-   C:\Services\Rubidium\Install-Rubidium.ps1 -Start
+   New-Service -Name Rubidium -BinaryPathName '"C:\Services\Rubidium\Rubidium.exe"' -DisplayName 'Rubidium task scheduler' -Description 'Calls configured URLs with HTTP GET on cron schedules.' -StartupType Automatic
+   sc.exe config Rubidium obj= "NT SERVICE\Rubidium"
+   sc.exe failure Rubidium reset= 86400 actions= restart/60000/restart/60000//0
    ```
 
-   This creates the `Rubidium` service (automatic start, restarted 1 minute after a crash), runs it as the
-   virtual account `NT SERVICE\Rubidium`, and gives that account write access to the log folder.
-   Pass `-Account LocalSystem` to run with full local rights instead. If the service calls URLs that need
-   Windows authentication, note that a virtual account authenticates on the network as the computer account.
+   Use `sc.exe`, not `sc`: in PowerShell `sc` is an alias for `Set-Content`. The virtual account needs no
+   password and has only the rights it is given; skip the `sc.exe config` line to run as LocalSystem with full
+   local rights instead. If the service calls URLs that need Windows authentication, note that a virtual
+   account authenticates on the network as the computer account.
+
+4. Create the log folder and give the service account write access to it. Use the folder from
+   `Rubidium:Logging:Directory` (by default `logs` next to the exe). Running as LocalSystem, this step isn't
+   needed.
+
+   ```powershell
+   New-Item -ItemType Directory -Force C:\Services\Rubidium\logs
+   icacls.exe C:\Services\Rubidium\logs /grant "NT SERVICE\Rubidium:(OI)(CI)M"
+   ```
+
+5. Start the service and check the newest log file:
+
+   ```powershell
+   Start-Service Rubidium
+   ```
 
 To update, stop the service, replace `Rubidium.exe` (keep your `appsettings.json`) and start it again.
-To remove it, run `Uninstall-Rubidium.ps1` from an elevated PowerShell; program files and logs are kept.
+To remove the service (program files and logs are kept), in an elevated PowerShell:
+
+```powershell
+Stop-Service Rubidium
+sc.exe delete Rubidium
+```
 
 ### Troubleshooting
 
 - **The service stops right after starting.** Read the newest log file; configuration errors are listed there.
-  If there is no log file, the log folder can't be written: run `Rubidium.exe` from a console to see the error.
+  If there is no new log file, either the `Rubidium:Logging` settings are invalid or the log folder can't be
+  written. The error is in the Windows Application event log (source `.NET Runtime`), or run `Rubidium.exe` from
+  a console to see it. Note that a console runs as you, not as the service account, so it won't show a
+  permission problem that only the service account has.
 - **A schedule never runs.** Check that it is enabled and that the `Started:` line in the log shows the next run
   time you expect, in the time zone you expect.

@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Options;
 using Rubidium;
 
 var builder = Host.CreateApplicationBuilder(args);
@@ -12,6 +13,13 @@ try
 {
     builder.Services.AddRubidium(builder.Configuration);
     builder.Build().Run();
+}
+catch (OptionsValidationException ex)
+{
+    // The host has already logged this exception with its stack trace; here just list what to fix.
+    logger.Fatal("Rubidium did not start because the configuration is invalid:{Errors}",
+        string.Concat(ex.Failures.Select(f => Environment.NewLine + "  - " + f)));
+    throw;
 }
 catch (Exception ex)
 {
