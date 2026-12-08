@@ -1,0 +1,34 @@
+using Serilog;
+using Serilog.Events;
+
+namespace Rubidium.Options;
+
+public sealed class FileLoggingOptions
+{
+    public const string SectionPath = $"{RubidiumOptions.SectionName}:Logging";
+
+    /// <summary>Log folder. Relative paths are taken from the exe folder; environment variables are expanded.</summary>
+    public string Directory { get; set; } = "logs";
+
+    public LogEventLevel MinimumLevel { get; set; } = LogEventLevel.Information;
+
+    public RollingInterval RollingInterval { get; set; } = RollingInterval.Day;
+
+    /// <summary>Number of log files kept; older ones are deleted.</summary>
+    public int RetainedFileCount { get; set; } = 31;
+
+    /// <summary>A new file is started when the current one reaches this size.</summary>
+    public int FileSizeLimitMB { get; set; } = 50;
+
+    public List<string> Validate()
+    {
+        var errors = new List<string>();
+        if (string.IsNullOrWhiteSpace(Directory))
+            errors.Add($"{SectionPath}:Directory is required.");
+        if (RetainedFileCount < 1)
+            errors.Add($"{SectionPath}:RetainedFileCount must be at least 1.");
+        if (FileSizeLimitMB < 1)
+            errors.Add($"{SectionPath}:FileSizeLimitMB must be at least 1.");
+        return errors;
+    }
+}

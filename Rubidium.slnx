@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="../Rubidium.Tests/Rubidium.Tests.csproj" />
+  <Project Path="Rubidium.csproj" />
+</Solution>

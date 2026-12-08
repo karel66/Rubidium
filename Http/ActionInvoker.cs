@@ -1,0 +1,46 @@
+using Rubidium.Scheduling;
+
+namespace Rubidium.Http;
+
+/// <summary>
+/// Calls a schedule's action URL with GET, synchronously, on the calling thread (each schedule has its own).
+/// A 2xx status is success; anything else, a timeout or a connection error is a failure. Never throws for
+/// HTTP problems; throws <see cref="OperationCanceledException"/> only when <c>stopping</c> is cancelled.
+/// </summary>
+public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProvider timeProvider)
+{
+    public const string HttpClientName = "Rubidium";
+
+    public InvocationResult Invoke(Schedule schedule, CancellationToken stopping)
+    {
+        var started = timeProvider.GetTimestamp();
+        using var timeout = new CancellationTokenSource(schedule.Timeout, timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, timeout.Token);
+
+        try
+        {
+            var client = httpClientFactory.CreateClient(HttpClientName);
+            using var request = new HttpRequestMessage(HttpMethod.Get, schedule.Url);
+            // Only the status matters, so the body is never read.
+            using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+
+            var elapsed = timeProvider.GetElapsedTime(started);
+            return response.IsSuccessStatusCode
+                ? new InvocationResult(true, response.StatusCode, elapsed, null)
+                : new InvocationResult(false, response.StatusCode, elapsed, $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}".TrimEnd());
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        {
+            return new InvocationResult(false, null, timeProvider.GetElapsedTime(started),
+                $"Timed out after {schedule.Timeout.TotalSeconds:0.#} s");
+        }
+        catch (HttpRequestException ex)
+        {
+            return new InvocationResult(false, null, timeProvider.GetElapsedTime(started), ex.Message);
+        }
+    }
+}
