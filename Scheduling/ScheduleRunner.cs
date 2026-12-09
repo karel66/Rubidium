@@ -6,8 +6,11 @@ namespace Rubidium.Scheduling;
 /// Runs one schedule on its own dedicated thread: wait for the next occurrence, call the action URL, repeat.
 /// Because the loop is sequential, runs of the same schedule never overlap. If a run lasts past later
 /// occurrences, those are skipped (logged as a warning), not caught up.
+/// Errors from a run are logged and the schedule carries on. Any other error ends the thread: it is logged as
+/// Critical and reported through <c>onFatal</c>, instead of escaping the thread and crashing the process.
 /// </summary>
-public sealed class ScheduleRunner(Schedule schedule, ActionInvoker invoker, TimeProvider timeProvider, ILogger logger)
+public sealed class ScheduleRunner(
+    Schedule schedule, ActionInvoker invoker, TimeProvider timeProvider, ILogger logger, Action<Exception>? onFatal = null)
 {
     /// <summary>
     /// Longest single wait. The thread wakes at least this often and recomputes the time left, so system clock
@@ -28,7 +31,7 @@ public sealed class ScheduleRunner(Schedule schedule, ActionInvoker invoker, Tim
         if (_thread is not null)
             throw new InvalidOperationException($"Schedule '{schedule.Name}' is already started.");
 
-        _thread = new Thread(() => Run(stopping))
+        _thread = new Thread(() => RunGuarded(stopping))
         {
             Name = $"Rubidium:{schedule.Name}",
             IsBackground = true, // never keeps the process alive on its own
@@ -38,6 +41,27 @@ public sealed class ScheduleRunner(Schedule schedule, ActionInvoker invoker, Tim
 
     /// <summary>Waits for the thread to end; true if it ended (or never started) within <paramref name="timeout"/>.</summary>
     public bool Join(TimeSpan timeout) => _thread?.Join(timeout) ?? true;
+
+    /// <summary>An exception escaping a thread would crash the whole process, so nothing may leave this method.</summary>
+    private void RunGuarded(CancellationToken stopping)
+    {
+        try
+        {
+            Run(stopping);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                logger.LogCritical(ex, "[{Schedule}] Stopped because of an unexpected error; stopping the service.", schedule.Name);
+                onFatal?.Invoke(ex);
+            }
+            catch (Exception)
+            {
+                // Logging or the stop request failed too; there is nothing left to try.
+            }
+        }
+    }
 
     private void Run(CancellationToken stopping)
     {
@@ -82,7 +106,7 @@ public sealed class ScheduleRunner(Schedule schedule, ActionInvoker invoker, Tim
             }
             catch (Exception ex)
             {
-                // An exception escaping a raw thread would crash the whole service, so log it and keep going.
+                // A failed run doesn't end the schedule: log it and carry on with the next occurrence.
                 next = NextAfter(ran, timeProvider.GetUtcNow());
                 logger.LogError(ex, "[{Schedule}] Unexpected error calling {Url}; next run {Next}",
                     schedule.Name, schedule.LogUrl, Format(next));

@@ -17,8 +17,9 @@ Changes take effect when the service is restarted.
 ```json
 {
   "Rubidium": {
+    "Seed": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
     "Logging": {
-      "Directory": "logs",
+      "Directory": "C:\\Services\\Rubidium\\logs",
       "MinimumLevel": "Information",
       "RollingInterval": "Day",
       "RetainedFileCount": 31,
@@ -52,8 +53,38 @@ Changes take effect when the service is restarted.
 | `DefaultTimeZone` | `Local` | `Local` (the server's time zone), `UTC`, or a Windows or IANA id such as `W. Europe Standard Time` or `Europe/Tallinn`. |
 | `DefaultTimeoutSeconds` | `100` | Timeout for schedules that don't set their own. |
 
-At least one schedule must be enabled. The shipped `appsettings.json` has only a disabled example, so a fresh
-install refuses to start until you configure a schedule.
+The service also starts with no schedules, or with all of them disabled: it then calls nothing and logs a
+warning. The shipped `appsettings.json` has only a disabled example, so a fresh install runs idle until you
+enable a schedule.
+
+### Authorization (TOTP)
+
+Every call carries a time-based one-time password (RFC 6238) in the `Authorization` header:
+
+```
+Authorization: TOTP 12345678
+```
+
+| Setting | Required | Meaning |
+|---|---|---|
+| `Seed` | yes | Shared secret: exactly 32 base32 characters (`A`–`Z`, `2`–`7`, no `=`), which is 20 bytes. All schedules use it. Never written to the log. |
+
+The code is 8 digits, made with HMAC-SHA1 from the seed and the Unix time in **1-second steps**, just before
+the request is sent. The server that checks it must use the same seed, digit count and step. Because a code
+changes every second, the server should also accept a few steps either side of its own time, to allow for clock
+drift and the time the request takes; keep both machines synchronised with NTP.
+
+The shipped `appsettings.json` contains a sample seed. Replace it with a new random seed for each installation
+and give the same value to the server. A missing or malformed seed stops the service at startup. To make one in
+PowerShell:
+
+```powershell
+$a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; $b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $a[$_ % 32] })
+```
+
+The seed is a secret: anyone who has it can make valid codes. Limit read access to `appsettings.json` (the
+service account and administrators), and prefer `https://` URLs so codes can't be read off the network. .NET
+drops the `Authorization` header when a URL redirects, so a redirected call arrives without it.
 
 ### Cron expressions
 
@@ -89,7 +120,7 @@ Rubidium writes to rolling text files, not the Event Log.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `Directory` | `logs` | Log folder. A relative path is taken from the folder of `Rubidium.exe`. Environment variables are expanded, e.g. `%ProgramData%\Rubidium\logs`. Created if missing. |
+| `Directory` | `logs` | Log folder. The shipped `appsettings.json` sets `C:\Services\Rubidium\logs`; change it if you install elsewhere. In JSON, double each backslash. A relative path is taken from the folder of `Rubidium.exe`. Environment variables are expanded, e.g. `%ProgramData%\Rubidium\logs`. Created if missing. |
 | `MinimumLevel` | `Information` | `Verbose`, `Debug`, `Information`, `Warning`, `Error` or `Fatal`. Framework messages (.NET hosting, HTTP client) are kept at `Warning` and above even at lower levels. |
 | `RollingInterval` | `Day` | When to start a new file: `Year`, `Month`, `Day`, `Hour` or `Minute`. `Infinite` keeps one file, `rubidium.log`, split only by the size limit. |
 | `RetainedFileCount` | `31` | Number of files kept; older ones are deleted. |
@@ -136,10 +167,11 @@ dotnet run
 
    The folder then holds `Rubidium.exe` and `appsettings.json`.
 
-2. Edit `C:\Services\Rubidium\appsettings.json` and enable at least one schedule.
+2. Edit `C:\Services\Rubidium\appsettings.json`: set the `Seed` and add or enable your schedules.
 
 3. In an elevated PowerShell, create the service, run it as the virtual account `NT SERVICE\Rubidium`, and set
-   it to restart 1 minute after a crash (twice; the count resets after a day):
+   it to restart 1 minute after a crash (twice; the count resets after a day). A stop because of a startup error
+   is not a crash and is not restarted (see Troubleshooting):
 
    ```powershell
    New-Service -Name Rubidium -BinaryPathName '"C:\Services\Rubidium\Rubidium.exe"' -DisplayName 'Rubidium task scheduler' -Description 'Calls configured URLs with HTTP GET on cron schedules.' -StartupType Automatic
@@ -153,7 +185,7 @@ dotnet run
    account authenticates on the network as the computer account.
 
 4. Create the log folder and give the service account write access to it. Use the folder from
-   `Rubidium:Logging:Directory` (by default `logs` next to the exe). Running as LocalSystem, this step isn't
+   `Rubidium:Logging:Directory` (shipped as `C:\Services\Rubidium\logs`). Running as LocalSystem, this step isn't
    needed.
 
    ```powershell
@@ -177,10 +209,25 @@ sc.exe delete Rubidium
 
 ### Troubleshooting
 
-- **The service stops right after starting.** Read the newest log file; configuration errors are listed there.
-  If there is no new log file, either the `Rubidium:Logging` settings are invalid or the log folder can't be
-  written. The error is in the Windows Application event log (source `.NET Runtime`), or run `Rubidium.exe` from
-  a console to see it. Note that a console runs as you, not as the service account, so it won't show a
-  permission problem that only the service account has.
+- **The service stops right after starting.** Rubidium never crashes on a startup error: it logs the error,
+  reports the service as stopped with an error code, and exits. Because that is a normal stop, the restart
+  actions from step 3 don't run, so a bad configuration doesn't cause a restart loop. Fix the cause and start the
+  service again. The System event log has a Service Control Manager event 7023 with the code:
+
+  | Code | Message in event 7023 | Meaning |
+  |---|---|---|
+  | 13 | The data is invalid. | `appsettings.json` is malformed or a setting is invalid, including the `Rubidium:Logging` settings. |
+  | 1064 | An exception occurred in the service... | Any other error, such as a log folder that can't be written. |
+
+  Read the newest log file; configuration errors are listed there. If there is no new log file,
+  `appsettings.json` couldn't be read, the `Rubidium:Logging` settings are invalid or the log folder can't be
+  written. As a service, that error goes to the Windows Application event log (source `.NET Runtime`, event 1000);
+  run from a console, `Rubidium.exe` prints it there instead and doesn't write to the event log. The process exit
+  code is the same as above. Note that a console runs as you, not as the service account, so it won't
+  show a permission problem that only the service account has.
+- **The service stopped by itself while running.** A failed call never stops the service, but an unexpected
+  internal error in a schedule's thread does: the log has an `[FTL]` line with the schedule name and the error,
+  and the service stops gracefully with event 7023 and code 1064 (again without the restart actions). Start it
+  again once the cause is understood.
 - **A schedule never runs.** Check that it is enabled and that the `Started:` line in the log shows the next run
   time you expect, in the time zone you expect.

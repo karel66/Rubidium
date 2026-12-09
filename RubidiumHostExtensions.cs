@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Rubidium.Hosting;
 using Rubidium.Http;
 using Rubidium.Logging;
 using Rubidium.Options;
@@ -26,7 +27,7 @@ public static class RubidiumHostExtensions
         catch (InvalidOperationException ex)
         {
             // There is no log file yet, so say exactly which section is wrong.
-            throw new InvalidOperationException(
+            throw new InvalidConfigurationException(
                 $"The {FileLoggingOptions.SectionPath} settings are invalid, so no log file could be started: {ex.Message} {ex.InnerException?.Message}".TrimEnd(), ex);
         }
         var logger = FileLogging.CreateLogger(options, baseDirectory, writeToConsole: builder.Environment.IsDevelopment());
@@ -51,7 +52,13 @@ public static class RubidiumHostExtensions
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Rubidium/1.0");
         });
+        // Reading Value runs the options validation first, so a bad seed fails with the usual configuration error.
+        services.AddSingleton(sp => new Totp(
+            Base32.Decode(sp.GetRequiredService<IOptions<RubidiumOptions>>().Value.Seed),
+            sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ActionInvoker>();
+
+        services.AddSingleton<ServiceFailure>();
 
         // One thread per enabled schedule; see ScheduleRunner.
         services.AddHostedService<SchedulerService>();

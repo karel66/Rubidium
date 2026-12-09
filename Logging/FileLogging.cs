@@ -30,7 +30,7 @@ public static class FileLogging
     {
         var errors = options.Validate();
         if (errors.Count > 0)
-            throw new InvalidOperationException(string.Join(" ", errors));
+            throw new InvalidConfigurationException(string.Join(" ", errors));
 
         var directory = ResolveDirectory(options, baseDirectory);
         EnsureWritable(directory);

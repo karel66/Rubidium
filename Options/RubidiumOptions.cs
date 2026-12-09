@@ -10,6 +10,14 @@ public sealed class RubidiumOptions
     /// <summary>HTTP timeout for schedules that don't set their own.</summary>
     public int DefaultTimeoutSeconds { get; set; } = 100;
 
+    /// <summary>
+    /// TOTP secret: <see cref="SeedLength"/> base32 characters (A-Z, 2-7). Every call carries
+    /// "Authorization: TOTP &lt;8-digit code&gt;" generated from it. Never logged.
+    /// </summary>
+    public string Seed { get; set; } = "";
+
+    public const int SeedLength = 32;
+
     public FileLoggingOptions Logging { get; set; } = new();
 
     public List<ScheduleOptions> Schedules { get; set; } = [];

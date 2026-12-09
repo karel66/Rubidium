@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Rubidium.Http;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Options;
@@ -10,16 +11,18 @@ public sealed class RubidiumOptionsValidator : IValidateOptions<RubidiumOptions>
     {
         var errors = new List<string>(options.Logging.Validate());
 
+        // The message never includes the value: it is a secret.
+        if (string.IsNullOrWhiteSpace(options.Seed))
+            errors.Add($"Rubidium:Seed is required: {RubidiumOptions.SeedLength} base32 characters (A-Z, 2-7).");
+        else if (options.Seed.Length != RubidiumOptions.SeedLength || !Base32.IsValid(options.Seed))
+            errors.Add($"Rubidium:Seed must be exactly {RubidiumOptions.SeedLength} base32 characters (A-Z, 2-7), without spaces or '='.");
+
         if (!ScheduleParser.TryParseTimeZone(options.DefaultTimeZone, out _))
             errors.Add($"Rubidium:DefaultTimeZone '{options.DefaultTimeZone}' is not a known time zone.");
         if (options.DefaultTimeoutSeconds < 1)
             errors.Add("Rubidium:DefaultTimeoutSeconds must be at least 1.");
 
-        if (options.Schedules.Count == 0)
-            errors.Add("Rubidium:Schedules must contain at least one schedule.");
-        else if (!options.Schedules.Any(s => s.Enabled))
-            errors.Add("Rubidium:Schedules has no enabled schedule.");
-
+        // No schedules, or none enabled, is allowed: the service then runs idle (SchedulerService logs a warning).
         for (var i = 0; i < options.Schedules.Count; i++)
         {
             var schedule = options.Schedules[i];

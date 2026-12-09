@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Http;
@@ -6,10 +7,12 @@ namespace Rubidium.Http;
 /// Calls a schedule's action URL with GET, synchronously, on the calling thread (each schedule has its own).
 /// A 2xx status is success; anything else, a timeout or a connection error is a failure. Never throws for
 /// HTTP problems; throws <see cref="OperationCanceledException"/> only when <c>stopping</c> is cancelled.
+/// Each request carries "Authorization: TOTP &lt;code&gt;", generated just before it is sent.
 /// </summary>
-public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProvider timeProvider)
+public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProvider timeProvider, Totp totp)
 {
     public const string HttpClientName = "Rubidium";
+    public const string AuthorizationScheme = "TOTP";
 
     public InvocationResult Invoke(Schedule schedule, CancellationToken stopping)
     {
@@ -21,6 +24,8 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
         {
             var client = httpClientFactory.CreateClient(HttpClientName);
             using var request = new HttpRequestMessage(HttpMethod.Get, schedule.Url);
+            // A code is valid for one second only, so it is made as late as possible.
+            request.Headers.Authorization = new AuthenticationHeaderValue(AuthorizationScheme, totp.Current());
             // Only the status matters, so the body is never read.
             using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
 
