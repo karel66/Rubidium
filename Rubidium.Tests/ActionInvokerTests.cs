@@ -1,0 +1,157 @@
+using System.Net;
+using Microsoft.Extensions.Time.Testing;
+using Rubidium.Http;
+using Rubidium.Scheduling;
+using Rubidium.Tests.Support;
+
+namespace Rubidium.Tests;
+
+public class ActionInvokerTests
+{
+    private static readonly Schedule Job = new("job", "* * * * *", Cronos.CronExpression.Parse("* * * * *"),
+        new Uri("http://app.local/run"), TimeZoneInfo.Utc, TimeSpan.FromSeconds(10));
+
+    private readonly FakeTimeProvider _time = new();
+
+    private ActionInvoker Invoker(StubHandler handler) =>
+        new(new StubFactory(handler), _time, new Totp(Base32.Decode(TestSeed.Value), _time));
+
+    [Fact]
+    public void Sends_a_totp_code_for_the_current_second_in_the_authorization_header()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK));
+        var invoker = Invoker(handler);
+        var key = Base32.Decode(TestSeed.Value);
+
+        invoker.Invoke(Job, CancellationToken.None);
+        _time.Advance(TimeSpan.FromSeconds(1));
+        invoker.Invoke(Job, CancellationToken.None);
+
+        var seconds = _time.GetUtcNow().ToUnixTimeSeconds();
+        Assert.Collection(handler.Requests,
+            r => AssertAuthorization(r, Totp.Compute(key, seconds - 1)),
+            r => AssertAuthorization(r, Totp.Compute(key, seconds)));
+
+        static void AssertAuthorization(HttpRequestMessage request, string code)
+        {
+            Assert.Equal("TOTP", request.Headers.Authorization?.Scheme);
+            Assert.Equal(code, request.Headers.Authorization?.Parameter);
+        }
+    }
+
+    [Fact]
+    public void Sends_get_to_the_action_url()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK));
+
+        var result = Invoker(handler).Invoke(Job, CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        Assert.Null(result.Error);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal(Job.Url, request.RequestUri);
+    }
+
+    [Fact]
+    public void Duration_is_measured()
+    {
+        var handler = new StubHandler((_, _) =>
+        {
+            _time.Advance(TimeSpan.FromMilliseconds(250));
+            return new HttpResponseMessage(HttpStatusCode.NoContent);
+        });
+
+        Assert.Equal(TimeSpan.FromMilliseconds(250), Invoker(handler).Invoke(Job, CancellationToken.None).Duration);
+    }
+
+    [Fact]
+    public void Non_success_status_is_a_failure()
+    {
+        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+
+        var result = Invoker(handler).Invoke(Job, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Equal(HttpStatusCode.InternalServerError, result.StatusCode);
+        Assert.Equal("HTTP 500 Internal Server Error", result.Error);
+    }
+
+    [Fact]
+    public void Connection_error_is_a_failure()
+    {
+        var handler = new StubHandler((_, _) => throw new HttpRequestException("No connection could be made."));
+
+        var result = Invoker(handler).Invoke(Job, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.StatusCode);
+        Assert.Equal("No connection could be made.", result.Error);
+    }
+
+    [Fact]
+    public async Task Timeout_is_a_failure()
+    {
+        using var started = new ManualResetEventSlim();
+        var handler = new StubHandler((_, token) =>
+        {
+            started.Set();
+            token.WaitHandle.WaitOne();
+            token.ThrowIfCancellationRequested();
+            return null!;
+        });
+
+        var invocation = Task.Run(() => Invoker(handler).Invoke(Job, CancellationToken.None), TestContext.Current.CancellationToken);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        _time.Advance(Job.Timeout);
+        var result = await invocation.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.False(result.IsSuccess);
+        Assert.Null(result.StatusCode);
+        Assert.Equal("Timed out after 10 s", result.Error);
+    }
+
+    [Fact]
+    public async Task Stopping_cancels_the_request_and_throws()
+    {
+        using var started = new ManualResetEventSlim();
+        using var stopping = new CancellationTokenSource();
+        var handler = new StubHandler((_, token) =>
+        {
+            started.Set();
+            token.WaitHandle.WaitOne();
+            token.ThrowIfCancellationRequested();
+            return null!;
+        });
+
+        var invocation = Task.Run(() => Invoker(handler).Invoke(Job, stopping.Token), TestContext.Current.CancellationToken);
+        Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        await stopping.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => invocation.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+    }
+
+    private sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        public List<HttpRequestMessage> Requests { get; } = [];
+
+        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return respond(request, cancellationToken);
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(Send(request, cancellationToken));
+    }
+
+    private sealed class StubFactory(HttpMessageHandler handler) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name)
+        {
+            Assert.Equal(ActionInvoker.HttpClientName, name);
+            return new HttpClient(handler, disposeHandler: false) { Timeout = Timeout.InfiniteTimeSpan };
+        }
+    }
+}
