@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Configuration;
+﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
@@ -135,16 +135,16 @@ public sealed class EndToEndTests : IDisposable
     {
         const string serverSeed = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
         File.WriteAllText(Path.Combine(AppFolder, "appsettings.json"), """
-            { "Rubidium": { "Seed": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "DefaultTimeoutSeconds": 100, "DefaultTimeZone": "UTC", "Schedules": [] } }
+            { "Rubidium": { "Seed": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "DefaultTimeZone": "UTC", "Logging": { "RetainedFileCount": 9 }, "Schedules": [] } }
             """);
         Directory.CreateDirectory(Path.Combine(_root, "config"));
         File.WriteAllText(Path.Combine(_root, "config", "appsettings.json"), $$"""
-            { "Rubidium": { "Seed": "{{serverSeed}}", "DefaultTimeoutSeconds": 5,
+            { "Rubidium": { "Seed": "{{serverSeed}}", "DefaultTimeZone": "Europe/Tallinn",
               "Schedules": [ { "Name": "server-job", "Cron": "0 2 * * *", "Url": "http://127.0.0.1:5000/job" } ] } }
             """);
 
         Assert.Equal(Path.Combine(_root, "config", "appsettings.json"), Program.ServerSettingsPath(AppFolder));
-        var (host, logger) = BuildHost([], ["--Rubidium:DefaultTimeoutSeconds=7"]);
+        var (host, logger) = BuildHost([], ["--Rubidium:DefaultTimeZone=FLE Standard Time"]);
         using (logger)
         using (host)
         {
@@ -153,8 +153,8 @@ public sealed class EndToEndTests : IDisposable
             Assert.Equal(serverSeed, options.Seed);                       // server file over appsettings.json
             Assert.Equal("server-job", Assert.Single(options.Schedules).Name);
             Assert.True(options.Schedules[0].Enabled);
-            Assert.Equal("UTC", options.DefaultTimeZone);                  // kept from appsettings.json
-            Assert.Equal(7, options.DefaultTimeoutSeconds);                // command line over the server file
+            Assert.Equal(9, options.Logging.RetainedFileCount);            // kept from appsettings.json
+            Assert.Equal("FLE Standard Time", options.DefaultTimeZone);   // command line over the server file
         }
     }
 

@@ -69,15 +69,10 @@ public static class ScheduleParser
         if (!TryParseTimeZone(zoneId, out var timeZone))
             errors.Add($"TimeZone '{zoneId}' is not a known time zone.");
 
-        var timeoutSeconds = options.TimeoutSeconds ?? defaults.DefaultTimeoutSeconds;
-        if (timeoutSeconds < 1)
-            errors.Add("TimeoutSeconds must be at least 1.");
-
         if (errors.Count > 0)
             return false;
 
-        schedule = new Schedule(options.Name.Trim(), options.Cron.Trim(), cron!, new Uri(options.Url.Trim()),
-            timeZone!, TimeSpan.FromSeconds(timeoutSeconds));
+        schedule = new Schedule(options.Name.Trim(), options.Cron.Trim(), cron!, new Uri(options.Url.Trim()), timeZone!);
         return true;
     }
 

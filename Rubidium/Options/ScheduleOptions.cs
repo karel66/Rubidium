@@ -14,9 +14,6 @@ public sealed class ScheduleOptions
     /// <summary>Overrides <see cref="RubidiumOptions.DefaultTimeZone"/>.</summary>
     public string? TimeZone { get; set; }
 
-    /// <summary>Overrides <see cref="RubidiumOptions.DefaultTimeoutSeconds"/>.</summary>
-    public int? TimeoutSeconds { get; set; }
-
     /// <summary>Disabled schedules are not started and only need a Name.</summary>
     public bool Enabled { get; set; } = true;
 }

@@ -154,6 +154,90 @@ public sealed class ScheduleRunnerTests : IDisposable
         Assert.Equal(2, Logs(LogLevel.Error).Count());
     }
 
+    /// <summary>Lets the runner wait out the 5 minutes to 12:05:00 in its one-minute slices.</summary>
+    private void WaitForFirstRunAtFivePast()
+    {
+        for (var i = 0; i < 5; i++)
+            Assert.Equal(TimeSpan.FromMinutes(1), _h.RunnerClock.CompleteNextWait());
+    }
+
+    [Fact]
+    public void A_failed_call_is_retried_every_minute_until_it_succeeds()
+    {
+        var calls = 0;
+        _h.Http.Respond = (_, _) => ++calls <= 2
+            ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            : new HttpResponseMessage(HttpStatusCode.OK);
+        Start("0 */5 * * * *"); // 12:05, 12:10, ...
+
+        WaitForFirstRunAtFivePast();
+        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
+        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
+        _h.RunnerClock.NextWait(); // succeeded: now waiting for 12:10
+
+        Assert.Equal([Harness.Start.AddMinutes(5), Harness.Start.AddMinutes(6), Harness.Start.AddMinutes(7)],
+            _h.Http.Requests.Select(r => r.At));
+        Assert.Equal(
+            [
+                "[job] GET http://app.local/job failed after 0 ms: HTTP 503 Service Unavailable; retrying at 2026-12-08 12:06:00 +00:00",
+                "[job] GET http://app.local/job failed after 0 ms on attempt 2: HTTP 503 Service Unavailable; retrying at 2026-12-08 12:07:00 +00:00",
+            ],
+            Logs(LogLevel.Error).Select(e => e.Message));
+        Assert.Contains("[job] GET http://app.local/job -> 200 in 0 ms on attempt 3; next run 2026-12-08 12:10:00 +00:00",
+            Logs(LogLevel.Information).Select(e => e.Message));
+        Assert.Empty(Logs(LogLevel.Warning));
+    }
+
+    [Fact]
+    public void Retries_stop_when_the_next_scheduled_run_is_due()
+    {
+        _h.Http.Respond = (_, _) => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        Start("0 */5 * * * *");
+
+        WaitForFirstRunAtFivePast();
+        for (var retry = 0; retry < 4; retry++) // 12:06, 12:07, 12:08, 12:09
+            Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
+        _h.RunnerClock.CompleteNextWait(); // 12:09 failed; a retry at 12:10 would meet the next run, so that takes over
+
+        Assert.Equal(Enumerable.Range(5, 6).Select(m => Harness.Start.AddMinutes(m)), _h.Http.Requests.Select(r => r.At));
+        var errors = Logs(LogLevel.Error).Select(e => e.Message).ToList();
+        Assert.Equal("[job] GET http://app.local/job failed after 0 ms on attempt 5: HTTP 503 Service Unavailable; next run 2026-12-08 12:10:00 +00:00", errors[4]);
+        Assert.Equal("[job] GET http://app.local/job failed after 0 ms: HTTP 503 Service Unavailable; retrying at 2026-12-08 12:11:00 +00:00", errors[5]);
+        Assert.Empty(Logs(LogLevel.Warning));
+    }
+
+    [Fact]
+    public void An_unexpected_error_is_retried_too()
+    {
+        var calls = 0;
+        _h.Http.Respond = (_, _) => ++calls == 1 ? throw new InvalidOperationException("boom") : new HttpResponseMessage(HttpStatusCode.OK);
+        Start("0 */5 * * * *");
+
+        WaitForFirstRunAtFivePast();
+        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
+        _h.RunnerClock.NextWait();
+
+        var error = Assert.Single(Logs(LogLevel.Error));
+        Assert.Equal("boom", error.Exception?.Message);
+        Assert.EndsWith("Unexpected error: boom; retrying at 2026-12-08 12:06:00 +00:00", error.Message);
+        Assert.Contains(Logs(LogLevel.Information), e => e.Message.Contains("-> 200 in 0 ms on attempt 2"));
+    }
+
+    [Fact]
+    public void Stopping_ends_a_retry_wait()
+    {
+        _h.Http.Respond = (_, _) => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        var runner = Start("0 */5 * * * *");
+        WaitForFirstRunAtFivePast();
+        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.NextWait());
+
+        _stopping.Cancel();
+
+        Assert.True(runner.Join(TimeSpan.FromSeconds(5)));
+        Assert.Single(_h.Http.Requests);
+        Assert.Contains(Logs(LogLevel.Information), e => e.Message == "[job] Stopped.");
+    }
+
     [Fact]
     public void Unexpected_exceptions_do_not_end_the_thread()
     {

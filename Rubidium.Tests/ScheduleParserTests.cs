@@ -5,9 +5,9 @@ namespace Rubidium.Tests;
 
 public class ScheduleParserTests
 {
-    private static Schedule Parse(string cron, string? timeZone = "UTC", int? timeoutSeconds = null, RubidiumOptions? defaults = null)
+    private static Schedule Parse(string cron, string? timeZone = "UTC", RubidiumOptions? defaults = null)
     {
-        var options = new ScheduleOptions { Name = " job ", Cron = cron, Url = "https://app.local/run?x=1", TimeZone = timeZone, TimeoutSeconds = timeoutSeconds };
+        var options = new ScheduleOptions { Name = " job ", Cron = cron, Url = "https://app.local/run?x=1", TimeZone = timeZone };
         Assert.True(ScheduleParser.TryParse(options, defaults ?? new RubidiumOptions(), out var schedule, out var errors), string.Join(" ", errors));
         return schedule;
     }
@@ -72,12 +72,11 @@ public class ScheduleParserTests
     }
 
     [Fact]
-    public void Defaults_fill_in_time_zone_and_timeout()
+    public void Defaults_fill_in_the_time_zone()
     {
-        var schedule = Parse("* * * * *", timeZone: null, defaults: new RubidiumOptions { DefaultTimeZone = "UTC", DefaultTimeoutSeconds = 42 });
+        var schedule = Parse("* * * * *", timeZone: null, defaults: new RubidiumOptions { DefaultTimeZone = "UTC" });
 
         Assert.Equal(TimeZoneInfo.Utc, schedule.TimeZone);
-        Assert.Equal(TimeSpan.FromSeconds(42), schedule.Timeout);
         Assert.Equal("job", schedule.Name);
         Assert.Equal(new Uri("https://app.local/run?x=1"), schedule.Url);
     }
@@ -85,9 +84,8 @@ public class ScheduleParserTests
     [Fact]
     public void Schedule_values_override_defaults()
     {
-        var schedule = Parse("* * * * *", timeZone: "FLE Standard Time", timeoutSeconds: 5);
+        var schedule = Parse("* * * * *", timeZone: "FLE Standard Time");
 
-        Assert.Equal(TimeSpan.FromSeconds(5), schedule.Timeout);
         Assert.NotEqual(TimeZoneInfo.Utc, schedule.TimeZone);
     }
 

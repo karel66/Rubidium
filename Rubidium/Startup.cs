@@ -68,7 +68,7 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
 
         services.AddSingleton(TimeProvider.System);
 
-        // Timeouts are per schedule and enforced by ActionInvoker, so the client itself never times out.
+        // ActionInvoker enforces the 30-second timeout (with the testable TimeProvider), so the client itself never times out.
         services.AddHttpClient(ActionInvoker.HttpClientName, client =>
         {
             client.Timeout = Timeout.InfiniteTimeSpan;

@@ -138,10 +138,10 @@ internal sealed class Harness
         Failure = new ServiceFailure(ServiceLifetime, AppLifetime);
     }
 
-    public static Schedule Schedule(string cron, string name = "job", int timeoutSeconds = 100)
+    public static Schedule Schedule(string cron, string name = "job")
     {
         Assert.True(ScheduleParser.TryParseCron(cron, out var expression, out var error), error);
-        return new Schedule(name, cron, expression, new Uri($"http://app.local/{name}"), TimeZoneInfo.Utc, TimeSpan.FromSeconds(timeoutSeconds));
+        return new Schedule(name, cron, expression, new Uri($"http://app.local/{name}"), TimeZoneInfo.Utc);
     }
 
     public ScheduleRunner Runner(Schedule schedule) => new(schedule, Invoker, RunnerClock, Log);

@@ -6,7 +6,8 @@ namespace Rubidium.Scheduling;
 /// Runs one schedule on its own dedicated thread: wait for the next occurrence, call the action URL, repeat.
 /// Because the loop is sequential, runs of the same schedule never overlap. If a run lasts past later
 /// occurrences, those are skipped (logged as a warning), not caught up.
-/// Errors from a run are logged and the schedule carries on. Any other error ends the thread: it is logged as
+/// A failed call is retried every minute until it succeeds or the next scheduled run is due; it never ends the
+/// schedule. Any other error ends the thread: it is logged as
 /// Critical and reported through <c>onFatal</c>, instead of escaping the thread and crashing the process.
 /// </summary>
 public sealed class ScheduleRunner(
@@ -17,6 +18,9 @@ public sealed class ScheduleRunner(
     /// changes and sleep/resume are picked up within this interval.
     /// </summary>
     public static readonly TimeSpan MaxWaitSlice = TimeSpan.FromMinutes(1);
+
+    /// <summary>Wait between a failed call and its retry.</summary>
+    public static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(1);
 
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss zzz";
 
@@ -71,46 +75,9 @@ public sealed class ScheduleRunner(
 
         while (next is not null && WaitUntil(next.Value, stopping))
         {
-            var ran = next.Value;
-            try
-            {
-                var result = invoker.Invoke(schedule, stopping);
-
-                var now = timeProvider.GetUtcNow();
-                var skipped = CountSkipped(ran, now);
-                next = NextAfter(ran, now);
-
-                if (result.IsSuccess)
-                    logger.LogInformation("[{Schedule}] GET {Url} -> {Status} in {Duration} ms; next run {Next}",
-                        schedule.Name, schedule.LogUrl, (int)result.StatusCode!, Milliseconds(result.Duration), Format(next));
-                else
-                    logger.LogError("[{Schedule}] GET {Url} failed after {Duration} ms: {Error}; next run {Next}",
-                        schedule.Name, schedule.LogUrl, Milliseconds(result.Duration), result.Error, Format(next));
-
-                if (skipped > 0)
-                {
-                    // The duration comes from a monotonic timer, so it only covers the run itself. If the run alone
-                    // didn't reach the following occurrence, the wall clock jumped (clock change, resume from sleep).
-                    if (CountSkipped(ran, ran + result.Duration) > 0)
-                        logger.LogWarning("[{Schedule}] The run took {Duration} ms, so {Skipped} scheduled run(s) were skipped.",
-                            schedule.Name, Milliseconds(result.Duration), skipped);
-                    else
-                        logger.LogWarning("[{Schedule}] The system clock moved forward (clock change or resume from sleep), so {Skipped} scheduled run(s) were skipped.",
-                            schedule.Name, skipped);
-                }
-            }
-            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
-            {
-                logger.LogInformation("[{Schedule}] Request cancelled because the service is stopping.", schedule.Name);
+            next = RunOccurrence(next.Value, stopping);
+            if (stopping.IsCancellationRequested)
                 break;
-            }
-            catch (Exception ex)
-            {
-                // A failed run doesn't end the schedule: log it and carry on with the next occurrence.
-                next = NextAfter(ran, timeProvider.GetUtcNow());
-                logger.LogError(ex, "[{Schedule}] Unexpected error calling {Url}; next run {Next}",
-                    schedule.Name, schedule.LogUrl, Format(next));
-            }
         }
 
         if (next is null && !stopping.IsCancellationRequested)
@@ -118,6 +85,81 @@ public sealed class ScheduleRunner(
                 schedule.Name, schedule.CronText);
         else
             logger.LogInformation("[{Schedule}] Stopped.", schedule.Name);
+    }
+
+    /// <summary>
+    /// Calls the URL for the occurrence due at <paramref name="ran"/>. A failed call is retried every
+    /// <see cref="RetryInterval"/> until it succeeds or the next retry would not come before the next scheduled
+    /// run, which then takes over. Returns the next occurrence; returns at once if the service is stopping.
+    /// </summary>
+    private DateTimeOffset? RunOccurrence(DateTimeOffset ran, CancellationToken stopping)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            var attemptStarted = timeProvider.GetUtcNow();
+            InvocationResult? result = null;
+            Exception? unexpected = null;
+            try
+            {
+                result = invoker.Invoke(schedule, stopping);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+            {
+                logger.LogInformation("[{Schedule}] Request cancelled because the service is stopping.", schedule.Name);
+                return null;
+            }
+            catch (Exception ex)
+            {
+                // Not an HTTP failure (those come back as a result), but treated like one: log and retry.
+                unexpected = ex;
+            }
+
+            var now = timeProvider.GetUtcNow();
+            var next = NextAfter(ran, now);
+            var duration = result?.Duration ?? now - attemptStarted;
+            var onAttempt = attempt > 1 ? $" on attempt {attempt}" : "";
+
+            if (result is { IsSuccess: true })
+            {
+                logger.LogInformation("[{Schedule}] GET {Url} -> {Status} in {Duration} ms{OnAttempt}; next run {Next}",
+                    schedule.Name, schedule.LogUrl, (int)result.StatusCode!, Milliseconds(duration), onAttempt, Format(next));
+                WarnIfSkipped(ran, attemptStarted, duration, now);
+                return next;
+            }
+
+            var error = unexpected is null ? result!.Error : $"Unexpected error: {unexpected.Message}";
+            var retryAt = now + RetryInterval;
+            if (next is null || retryAt < next)
+            {
+                logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; retrying at {RetryAt}",
+                    schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, Format(retryAt));
+                if (!WaitUntil(retryAt, stopping))
+                    return null;
+                continue;
+            }
+
+            logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; next run {Next}",
+                schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, Format(next));
+            WarnIfSkipped(ran, attemptStarted, duration, now);
+            return next;
+        }
+    }
+
+    /// <summary>Warns if scheduled runs were missed while this occurrence ran (retries never wait past the next run).</summary>
+    private void WarnIfSkipped(DateTimeOffset ran, DateTimeOffset attemptStarted, TimeSpan duration, DateTimeOffset now)
+    {
+        var skipped = CountSkipped(ran, now);
+        if (skipped == 0)
+            return;
+
+        // The duration comes from a monotonic timer, so it only covers the call itself. If the call alone didn't
+        // reach the following occurrence, the wall clock jumped (clock change, resume from sleep).
+        if (CountSkipped(ran, attemptStarted + duration) > 0)
+            logger.LogWarning("[{Schedule}] The run took {Duration} ms, so {Skipped} scheduled run(s) were skipped.",
+                schedule.Name, Milliseconds(duration), skipped);
+        else
+            logger.LogWarning("[{Schedule}] The system clock moved forward (clock change or resume from sleep), so {Skipped} scheduled run(s) were skipped.",
+                schedule.Name, skipped);
     }
 
     /// <summary>Waits until <paramref name="target"/>, in slices of at most <see cref="MaxWaitSlice"/>. False if stopped.</summary>

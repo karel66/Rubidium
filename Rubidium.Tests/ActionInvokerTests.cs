@@ -9,7 +9,7 @@ namespace Rubidium.Tests;
 public class ActionInvokerTests
 {
     private static readonly Schedule Job = new("job", "* * * * *", Cronos.CronExpression.Parse("* * * * *"),
-        new Uri("http://app.local/run"), TimeZoneInfo.Utc, TimeSpan.FromSeconds(10));
+        new Uri("http://app.local/run"), TimeZoneInfo.Utc);
 
     private readonly FakeTimeProvider _time = new();
 
@@ -104,12 +104,14 @@ public class ActionInvokerTests
 
         var invocation = Task.Run(() => Invoker(handler).Invoke(Job, CancellationToken.None), TestContext.Current.CancellationToken);
         Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-        _time.Advance(Job.Timeout);
+        _time.Advance(TimeSpan.FromSeconds(29));
+        Assert.False(invocation.IsCompleted); // still waiting just before the fixed 30-second timeout
+        _time.Advance(TimeSpan.FromSeconds(1));
         var result = await invocation.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.False(result.IsSuccess);
         Assert.Null(result.StatusCode);
-        Assert.Equal("Timed out after 10 s", result.Error);
+        Assert.Equal("Timed out after 30 s", result.Error);
     }
 
     [Fact]

@@ -33,14 +33,12 @@ public class OptionsTests
         var options = Bind(OneSchedule());
 
         Assert.Equal("Local", options.DefaultTimeZone);
-        Assert.Equal(100, options.DefaultTimeoutSeconds);
         Assert.Equal("logs", options.Logging.Directory);
         Assert.Equal(LogEventLevel.Information, options.Logging.MinimumLevel);
         Assert.Equal(RollingInterval.Day, options.Logging.RollingInterval);
         var schedule = Assert.Single(options.Schedules);
         Assert.True(schedule.Enabled);
         Assert.Null(schedule.TimeZone);
-        Assert.Null(schedule.TimeoutSeconds);
         Assert.Empty(Errors(options));
     }
 
@@ -50,7 +48,6 @@ public class OptionsTests
         var options = Bind(new()
         {
             ["Rubidium:DefaultTimeZone"] = "UTC",
-            ["Rubidium:DefaultTimeoutSeconds"] = "30",
             ["Rubidium:Logging:Directory"] = @"C:\Logs\Rubidium",
             ["Rubidium:Logging:MinimumLevel"] = "Warning",
             ["Rubidium:Logging:RollingInterval"] = "Hour",
@@ -60,20 +57,17 @@ public class OptionsTests
             ["Rubidium:Schedules:0:Cron"] = "0 2 * * *",
             ["Rubidium:Schedules:0:Url"] = "https://app.local/a",
             ["Rubidium:Schedules:0:TimeZone"] = "Europe/Tallinn",
-            ["Rubidium:Schedules:0:TimeoutSeconds"] = "10",
             ["Rubidium:Schedules:1:Name"] = "b",
             ["Rubidium:Schedules:1:Enabled"] = "false",
         });
 
         Assert.Equal("UTC", options.DefaultTimeZone);
-        Assert.Equal(30, options.DefaultTimeoutSeconds);
         Assert.Equal(@"C:\Logs\Rubidium", options.Logging.Directory);
         Assert.Equal(LogEventLevel.Warning, options.Logging.MinimumLevel);
         Assert.Equal(RollingInterval.Hour, options.Logging.RollingInterval);
         Assert.Equal(7, options.Logging.RetainedFileCount);
         Assert.Equal(5, options.Logging.FileSizeLimitMB);
         Assert.Equal("Europe/Tallinn", options.Schedules[0].TimeZone);
-        Assert.Equal(10, options.Schedules[0].TimeoutSeconds);
         Assert.False(options.Schedules[1].Enabled);
         Assert.Empty(Errors(options));
     }
@@ -98,16 +92,14 @@ public class OptionsTests
     {
         var values = OneSchedule(cron: "61 * * * *", url: "ftp://host/file");
         values["Rubidium:Schedules:0:TimeZone"] = "Mars/Olympus";
-        values["Rubidium:Schedules:0:TimeoutSeconds"] = "0";
 
         var errors = Errors(Bind(values));
 
-        Assert.Equal(4, errors.Count);
+        Assert.Equal(3, errors.Count);
         Assert.All(errors, e => Assert.StartsWith("Schedule 'ping':", e));
         Assert.Contains(errors, e => e.Contains("Cron '61 * * * *'"));
         Assert.Contains(errors, e => e.Contains("ftp://host/file"));
         Assert.Contains(errors, e => e.Contains("Mars/Olympus"));
-        Assert.Contains(errors, e => e.Contains("TimeoutSeconds"));
     }
 
     [Theory]
@@ -156,7 +148,6 @@ public class OptionsTests
     {
         var values = OneSchedule();
         values["Rubidium:DefaultTimeZone"] = "Nowhere";
-        values["Rubidium:DefaultTimeoutSeconds"] = "0";
         values["Rubidium:Logging:Directory"] = " ";
         values["Rubidium:Logging:RetainedFileCount"] = "0";
         values["Rubidium:Logging:FileSizeLimitMB"] = "0";
@@ -164,7 +155,6 @@ public class OptionsTests
         var errors = Errors(Bind(values));
 
         Assert.Contains(errors, e => e.Contains("DefaultTimeZone"));
-        Assert.Contains(errors, e => e.Contains("DefaultTimeoutSeconds"));
         Assert.Contains(errors, e => e.Contains("Logging:Directory"));
         Assert.Contains(errors, e => e.Contains("RetainedFileCount"));
         Assert.Contains(errors, e => e.Contains("FileSizeLimitMB"));

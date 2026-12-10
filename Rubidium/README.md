@@ -6,8 +6,9 @@ at every occurrence Rubidium sends an HTTP `GET` to the URL and logs the result 
 - Each schedule runs on its own thread, so a slow or failing URL never delays the others.
 - Runs of the same schedule never overlap. If a run lasts past later occurrences, those are skipped (with a
   warning in the log), not caught up afterwards. Occurrences missed while the service was stopped are not run.
-- A `2xx` response is success. Any other status, a timeout or a connection error is logged as an error; the
-  schedule carries on with its next occurrence. There are no retries.
+- A `2xx` response is success. Any other status, a timeout (fixed at 30 seconds) or a connection error is
+  logged as an error and the call is retried every minute until it succeeds or the next scheduled run is due;
+  see [Timeout and retries](#timeout-and-retries).
 
 ## Configuration
 
@@ -43,11 +44,10 @@ All settings, as they could appear in either file:
       "FileSizeLimitMB": 50
     },
     "DefaultTimeZone": "Local",
-    "DefaultTimeoutSeconds": 100,
     "Schedules": [
       { "Name": "nightly-sync", "Cron": "0 2 * * *", "Url": "https://app.local/jobs/sync" },
       { "Name": "heartbeat", "Cron": "*/30 * * * * *", "Url": "http://localhost:5000/ping",
-        "TimeZone": "UTC", "TimeoutSeconds": 10 },
+        "TimeZone": "UTC" },
       { "Name": "old-report", "Enabled": false }
     ]
   }
@@ -62,17 +62,35 @@ All settings, as they could appear in either file:
 | `Cron` | yes | When to run; see below. |
 | `Url` | yes | Absolute `http://` or `https://` URL, called with `GET`. Only the status code is used; the body is ignored. |
 | `TimeZone` | no | Time zone the cron expression is read in. Default: `DefaultTimeZone`. |
-| `TimeoutSeconds` | no | How long to wait for the response headers. Default: `DefaultTimeoutSeconds`. |
 | `Enabled` | no | `false` keeps the schedule in the file without running it. A disabled schedule only needs a `Name`. Default: `true`. |
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `DefaultTimeZone` | `Local` | `Local` (the server's time zone), `UTC`, or a Windows or IANA id such as `W. Europe Standard Time` or `Europe/Tallinn`. |
-| `DefaultTimeoutSeconds` | `100` | Timeout for schedules that don't set their own. |
 
 The service also starts with no schedules, or with all of them disabled: it then calls nothing and logs a
 warning. The shipped `appsettings.json` has no schedules, so a fresh install runs idle until you add some to
 the server settings file.
+
+### Timeout and retries
+
+A call fails if the response headers haven't arrived within **30 seconds**. This is fixed for every schedule;
+the earlier `TimeoutSeconds` and `DefaultTimeoutSeconds` settings no longer exist and are ignored if still
+present.
+
+A failed call (non-`2xx` status, timeout, connection error) is retried **every minute**, counted from when the
+failed attempt ended, until one succeeds. A retry is only made if it comes before the schedule's next run;
+otherwise the next run takes over and starts its own retries if it fails too. So a schedule that runs every
+minute or more often is never retried, and a nightly one is retried all night until the call goes through. Each
+failure is logged as an error with the time of the retry or of the next run; a retry that succeeds is logged with
+its attempt number:
+
+```
+[nightly-sync] GET https://app.local/jobs/sync failed after 30004 ms: Timed out after 30 s; retrying at 2026-12-09 02:01:30 +01:00
+[nightly-sync] GET https://app.local/jobs/sync -> 200 in 412 ms on attempt 2; next run 2026-12-10 02:00:00 +01:00
+```
+
+Each attempt carries a new TOTP code. Stopping the service ends any wait for a retry.
 
 ### Authorization (TOTP)
 
@@ -149,8 +167,8 @@ as `***` (e.g. `https://app.local/run?apiKey=***`). The real URL is still the on
 
 ```
 2026-12-08 02:00:00.214 +01:00 [INF] [nightly-sync] GET https://app.local/jobs/sync -> 200 in 212 ms; next run 2026-12-09 02:00:00 +01:00
-2026-12-08 02:00:10.006 +01:00 [ERR] [heartbeat] GET http://localhost:5000/ping failed after 10003 ms: Timed out after 10 s; next run 2026-12-08 01:00:30 +00:00
-2026-12-08 02:05:41.000 +01:00 [WRN] [nightly-sync] The run took 341000 ms, so 1 scheduled run(s) were skipped.
+2026-12-08 02:00:30.006 +01:00 [ERR] [heartbeat] GET http://localhost:5000/ping failed after 30004 ms: Timed out after 30 s; next run 2026-12-08 01:01:00 +00:00
+2026-12-08 02:00:30.007 +01:00 [WRN] [heartbeat] The run took 30004 ms, so 1 scheduled run(s) were skipped.
 ```
 
 If the settings are invalid or the log folder can't be written, the service doesn't start. Configuration

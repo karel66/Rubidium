@@ -3,7 +3,7 @@ using Cronos;
 namespace Rubidium.Scheduling;
 
 /// <summary>A schedule from configuration, parsed and with defaults applied.</summary>
-public sealed record Schedule(string Name, string CronText, CronExpression Cron, Uri Url, TimeZoneInfo TimeZone, TimeSpan Timeout)
+public sealed record Schedule(string Name, string CronText, CronExpression Cron, Uri Url, TimeZoneInfo TimeZone)
 {
     /// <summary>The URL as written to logs: no user info or fragment, query values masked. See <see cref="Redact"/>.</summary>
     public string LogUrl => Redact(Url); // computed, not stored: a `with` copy that changes Url must not keep the old value
