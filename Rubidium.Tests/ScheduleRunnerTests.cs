@@ -228,6 +228,25 @@ public sealed class ScheduleRunnerTests : IDisposable
     }
 
     [Fact]
+    public void A_retry_is_made_when_it_leaves_exactly_the_margin()
+    {
+        _h.Http.Respond = (_, _) =>
+        {
+            // The call ends at 12:08:25 by the wall clock: a retry at 12:09:25 times out at 12:09:55 at the latest,
+            // exactly 5 seconds before 12:10, so it is made.
+            _h.RunnerClock.WallClockShift = TimeSpan.FromSeconds(3 * 60 + 25);
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        };
+        Start("0 */5 * * * *");
+
+        WaitForFirstRunAtFivePast();
+        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.NextWait()); // waiting for the retry
+
+        Assert.Equal("[job] GET http://app.local/job failed after 0 ms: HTTP 503 Service Unavailable; retrying at 2026-12-08 12:09:25 +00:00",
+            Assert.Single(Logs(LogLevel.Error)).Message);
+    }
+
+    [Fact]
     public void A_timed_out_call_is_not_retried()
     {
         using var inFlight = new ManualResetEventSlim();

@@ -82,14 +82,21 @@ TCP and TLS) must succeed within the first **10 seconds**; otherwise the call fa
 
 A failed call (non-`2xx` status, connection error, unexpected error) is retried **every minute**, counted from
 when the failed attempt ended, until one succeeds. A retry is only made if it can finish, even by timing out,
-with 5 seconds to spare before the schedule's next run: it must be able to start at least 1 minute 35 seconds
-before it. Otherwise the next run takes over and starts its own retries if it fails too. So a schedule that runs
-every minute or more often is never retried, a 2-minute schedule gets at most one retry, and a nightly one is
-retried all night until the call goes through.
+with 5 seconds to spare before the schedule's next run. So the failed attempt must end at least 1 minute
+35 seconds before the next run, and the retry then starts at least 35 seconds before it. Otherwise the next run
+takes over and starts its own retries if it fails too. So a schedule that runs every minute or more often is never
+retried, a 2-minute schedule gets at most one retry, and a nightly one is retried all night until the call goes
+through.
 
-A call that **timed out is not retried**: the request reached the server, Rubidium only stopped waiting, and the
-target may still be doing the work, so calling again could start it twice. The next scheduled run calls it again. Action URLs should therefore
+A call that **timed out is not retried**: Rubidium only stopped waiting, and the target may still be doing the
+work, so calling again could start it twice. The next scheduled run calls it again. Action URLs should therefore
 reply within 30 seconds; for longer work, start it and reply at once (e.g. `202 Accepted`).
+
+**Action URLs must be safe to call again.** Other failures can also come after the server received the request,
+and those are retried: a `502` or `504` from a reverse proxy whose own time limit ran out while the job kept
+running, or a connection dropped while the reply was on its way (an app pool recycle, for example). The job then
+runs again a minute later, possibly while the first run is still going. Make the job skip or join work that is
+already in progress, or keep any proxy's time limit above 30 seconds so Rubidium's timeout comes first.
 
 Each failure is logged as an error with the time of the retry or of the next run; a retry that succeeds is logged
 with its attempt number:

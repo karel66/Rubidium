@@ -181,6 +181,21 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public void The_rubidium_client_uses_the_handler_with_the_connect_timeout()
+    {
+        var (host, logger) = BuildHost([]);
+        using (logger)
+        using (host)
+        {
+            var handler = host.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(ActionInvoker.HttpClientName);
+            while (handler is DelegatingHandler { InnerHandler: { } inner })
+                handler = inner; // past the factory's logging and lifetime handlers to the primary one
+
+            Assert.Equal(ActionInvoker.ConnectTimeout, Assert.IsType<SocketsHttpHandler>(handler).ConnectTimeout);
+        }
+    }
+
+    [Fact]
     public void A_missing_server_settings_file_is_fine()
     {
         var (host, logger) = BuildHost(new() { ["Rubidium:Schedules:0:Name"] = "only", ["Rubidium:Schedules:0:Cron"] = "0 2 * * *", ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:5000/" });

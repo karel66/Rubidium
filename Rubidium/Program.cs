@@ -85,10 +85,6 @@ public static class Program
         }
     }
 
-    /// <summary>
-    /// The server's own settings file, outside the published folder so a new release doesn't overwrite it:
-    /// <c>..\config\appsettings.json</c> from the content root (the folder of Rubidium.exe when run as a service).
-    /// </summary>
     /// <summary>Logs where the settings came from and warns about settings that are no longer used.</summary>
     public static void LogConfigurationNotes(IHost host, Serilog.ILogger logger)
     {
@@ -103,6 +99,10 @@ public static class Program
                 key, Http.ActionInvoker.Timeout.TotalSeconds);
     }
 
+    /// <summary>
+    /// The server's own settings file, outside the published folder so a new release doesn't overwrite it:
+    /// <c>..\config\appsettings.json</c> from the content root (the folder of Rubidium.exe when run as a service).
+    /// </summary>
     public static string ServerSettingsPath(string contentRoot) =>
         Path.GetFullPath(Path.Combine(contentRoot, "..", "config", "appsettings.json"));
 
