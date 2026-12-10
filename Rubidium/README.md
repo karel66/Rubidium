@@ -76,16 +76,19 @@ the server settings file.
 
 A call fails if the response headers haven't arrived within **30 seconds**. This is fixed for every schedule;
 the earlier `TimeoutSeconds` and `DefaultTimeoutSeconds` settings no longer exist. If a settings file still has
-them, they are ignored and a warning naming each one is logged at startup.
+them, they are ignored and a warning naming each one is logged at startup. Connecting to the server (DNS lookup,
+TCP and TLS) must succeed within the first **10 seconds**; otherwise the call fails with
+`Could not connect within 10 s`.
 
 A failed call (non-`2xx` status, connection error, unexpected error) is retried **every minute**, counted from
 when the failed attempt ended, until one succeeds. A retry is only made if it can finish, even by timing out,
-before the schedule's next run; otherwise the next run takes over and starts its own retries if it fails too. So
-a schedule that runs every two minutes or more often is never retried, and a nightly one is retried all night
-until the call goes through.
+with 5 seconds to spare before the schedule's next run: it must be able to start at least 1 minute 35 seconds
+before it. Otherwise the next run takes over and starts its own retries if it fails too. So a schedule that runs
+every minute or more often is never retried, a 2-minute schedule gets at most one retry, and a nightly one is
+retried all night until the call goes through.
 
-A call that **timed out is not retried**: Rubidium only stopped waiting, and the target may still be doing the
-work, so calling again could start it twice. The next scheduled run calls it again. Action URLs should therefore
+A call that **timed out is not retried**: the request reached the server, Rubidium only stopped waiting, and the
+target may still be doing the work, so calling again could start it twice. The next scheduled run calls it again. Action URLs should therefore
 reply within 30 seconds; for longer work, start it and reply at once (e.g. `202 Accepted`).
 
 Each failure is logged as an error with the time of the retry or of the next run; a retry that succeeds is logged

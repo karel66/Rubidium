@@ -79,6 +79,27 @@ public class ActionInvokerTests
     }
 
     [Fact]
+    public void Connect_timeout_is_an_ordinary_failure_not_a_timeout()
+    {
+        // What SocketsHttpHandler throws when ConnectTimeout elapses.
+        var handler = new StubHandler((_, _) =>
+            throw new TaskCanceledException("The operation was canceled.", new TimeoutException("A connection could not be established within the configured ConnectTimeout.")));
+
+        var result = Invoker(handler).Invoke(Job, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.False(result.TimedOut); // the request was never sent, so it is retried
+        Assert.Equal("Could not connect within 10 s", result.Error);
+    }
+
+    [Fact]
+    public void The_client_handler_has_the_connect_timeout()
+    {
+        using var handler = Startup.CreatePrimaryHandler();
+        Assert.Equal(ActionInvoker.ConnectTimeout, handler.ConnectTimeout);
+    }
+
+    [Fact]
     public void Connection_error_is_a_failure()
     {
         var handler = new StubHandler((_, _) => throw new HttpRequestException("No connection could be made."));

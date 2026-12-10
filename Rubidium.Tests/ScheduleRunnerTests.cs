@@ -212,8 +212,9 @@ public sealed class ScheduleRunnerTests : IDisposable
     {
         _h.Http.Respond = (_, _) =>
         {
-            // The call ends at 12:08:45 by the wall clock: a retry at 12:09:45 could still be timing out at 12:10.
-            _h.RunnerClock.WallClockShift = TimeSpan.FromMinutes(3.75);
+            // The call ends at 12:08:28 by the wall clock. A retry at 12:09:28 would time out at 12:09:58, before
+            // 12:10, but without the 5-second margin, so it isn't made.
+            _h.RunnerClock.WallClockShift = TimeSpan.FromSeconds(3 * 60 + 28);
             return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         };
         Start("0 */5 * * * *");

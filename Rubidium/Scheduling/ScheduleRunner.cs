@@ -22,6 +22,12 @@ public sealed class ScheduleRunner(
     /// <summary>Wait between a failed call and its retry.</summary>
     public static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// Extra room a retry must leave before the next run, beyond <see cref="ActionInvoker.Timeout"/>: the retry can
+    /// start a little late and a timeout can arrive a little late.
+    /// </summary>
+    public static readonly TimeSpan RetryMargin = TimeSpan.FromSeconds(5);
+
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss zzz";
 
     private Thread? _thread;
@@ -140,7 +146,7 @@ public sealed class ScheduleRunner(
 
             // The retry must be over, even if it times out, before the next run is due.
             var retryAt = now + RetryInterval;
-            if (next is null || retryAt + ActionInvoker.Timeout <= next)
+            if (next is null || retryAt + ActionInvoker.Timeout + RetryMargin <= next)
             {
                 logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; retrying at {RetryAt}",
                     schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, Format(retryAt));

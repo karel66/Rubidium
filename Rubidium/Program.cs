@@ -52,15 +52,7 @@ public static class Program
         using (logger) // disposing flushes the last lines to the file
         using (host)
         {
-            var serverSettings = ServerSettingsPath(host.Services.GetRequiredService<IHostEnvironment>().ContentRootPath);
-            if (File.Exists(serverSettings))
-                logger.Information("Server settings read from {Path}.", serverSettings);
-            else
-                logger.Information("No server settings file at {Path}; using appsettings.json only.", serverSettings);
-
-            foreach (var key in Startup.FindRemovedTimeoutSettings(host.Services.GetRequiredService<IConfiguration>()))
-                logger.Warning("{Setting} is no longer used and is ignored: every call times out after {Seconds} s.",
-                    key, Http.ActionInvoker.Timeout.TotalSeconds);
+            LogConfigurationNotes(host, logger);
 
             try
             {
@@ -97,6 +89,20 @@ public static class Program
     /// The server's own settings file, outside the published folder so a new release doesn't overwrite it:
     /// <c>..\config\appsettings.json</c> from the content root (the folder of Rubidium.exe when run as a service).
     /// </summary>
+    /// <summary>Logs where the settings came from and warns about settings that are no longer used.</summary>
+    public static void LogConfigurationNotes(IHost host, Serilog.ILogger logger)
+    {
+        var serverSettings = ServerSettingsPath(host.Services.GetRequiredService<IHostEnvironment>().ContentRootPath);
+        if (File.Exists(serverSettings))
+            logger.Information("Server settings read from {Path}.", serverSettings);
+        else
+            logger.Information("No server settings file at {Path}; using appsettings.json only.", serverSettings);
+
+        foreach (var key in Startup.FindRemovedTimeoutSettings(host.Services.GetRequiredService<IConfiguration>()))
+            logger.Warning("{Setting} is no longer used and is ignored: every call times out after {Seconds} s.",
+                key, Http.ActionInvoker.Timeout.TotalSeconds);
+    }
+
     public static string ServerSettingsPath(string contentRoot) =>
         Path.GetFullPath(Path.Combine(contentRoot, "..", "config", "appsettings.json"));
 

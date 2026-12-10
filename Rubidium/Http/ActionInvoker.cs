@@ -17,6 +17,12 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
     /// <summary>How long a call may take to return its response headers. Fixed for every schedule.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// How long connecting (DNS lookup, TCP and TLS) may take, within <see cref="Timeout"/>. A call that fails here
+    /// never reached the server, so unlike a timeout it is safe to retry. Set on the handler in Startup.
+    /// </summary>
+    public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
+
     public InvocationResult Invoke(Schedule schedule, CancellationToken stopping)
     {
         var started = timeProvider.GetTimestamp();
@@ -45,6 +51,12 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
         {
             return new InvocationResult(false, null, timeProvider.GetElapsedTime(started),
                 $"Timed out after {Timeout.TotalSeconds:0.#} s", TimedOut: true);
+        }
+        catch (OperationCanceledException ex) when (ex.InnerException is TimeoutException)
+        {
+            // SocketsHttpHandler's ConnectTimeout: the request was never sent, so this is an ordinary failure.
+            return new InvocationResult(false, null, timeProvider.GetElapsedTime(started),
+                $"Could not connect within {ConnectTimeout.TotalSeconds:0.#} s");
         }
         catch (HttpRequestException ex)
         {

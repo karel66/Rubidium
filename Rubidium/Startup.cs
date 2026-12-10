@@ -74,6 +74,12 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         return found;
     }
 
+    /// <summary>
+    /// The handler behind the "Rubidium" client. A short connect timeout makes an unreachable server a retried
+    /// failure instead of a 30-second timeout, which isn't retried.
+    /// </summary>
+    public static SocketsHttpHandler CreatePrimaryHandler() => new() { ConnectTimeout = ActionInvoker.ConnectTimeout };
+
     /// <summary>Adds the options (validated at startup), the HTTP invoker and the scheduler.</summary>
     public void ConfigureRubidium(IServiceCollection services)
     {
@@ -89,7 +95,7 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         {
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Rubidium/1.0");
-        });
+        }).ConfigurePrimaryHttpMessageHandler(CreatePrimaryHandler);
         // Reading Value runs the options validation first, so a bad seed fails with the usual configuration error.
         services.AddSingleton(sp => new Totp(
             Base32.Decode(sp.GetRequiredService<IOptions<RubidiumOptions>>().Value.Seed),

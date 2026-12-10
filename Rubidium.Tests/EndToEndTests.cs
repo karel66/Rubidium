@@ -159,6 +159,28 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public void Removed_timeout_settings_in_the_server_file_are_reported_in_the_log()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "config"));
+        File.WriteAllText(Path.Combine(_root, "config", "appsettings.json"), """
+            { "Rubidium": { "DefaultTimeoutSeconds": 100,
+              "Schedules": [ { "Name": "slow", "Cron": "0 2 * * *", "Url": "http://127.0.0.1:5000/job", "TimeoutSeconds": 300 } ] } }
+            """);
+
+        var (host, logger) = BuildHost([]);
+        using (host)
+        {
+            using (logger)
+                Program.LogConfigurationNotes(host, logger);
+        }
+
+        var log = ReadLog();
+        Assert.Contains("[INF] Server settings read from ", log);
+        Assert.Contains("[WRN] Rubidium:DefaultTimeoutSeconds is no longer used and is ignored: every call times out after 30 s.", log);
+        Assert.Contains("[WRN] Rubidium:Schedules:0:TimeoutSeconds is no longer used and is ignored: every call times out after 30 s.", log);
+    }
+
+    [Fact]
     public void A_missing_server_settings_file_is_fine()
     {
         var (host, logger) = BuildHost(new() { ["Rubidium:Schedules:0:Name"] = "only", ["Rubidium:Schedules:0:Cron"] = "0 2 * * *", ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:5000/" });
