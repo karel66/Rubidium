@@ -6,8 +6,8 @@ namespace Rubidium.Scheduling;
 /// Runs one schedule on its own dedicated thread: wait for the next occurrence, call the action URL, repeat.
 /// Because the loop is sequential, runs of the same schedule never overlap. If a run lasts past later
 /// occurrences, those are skipped (logged as a warning), not caught up.
-/// A failed call is retried every minute until it succeeds or the next scheduled run is due; it never ends the
-/// schedule. Any other error ends the thread: it is logged as
+/// A failed call is retried every minute until it succeeds or the next scheduled run is due (a timed-out call
+/// isn't retried); it never ends the schedule. Any other error ends the thread: it is logged as
 /// Critical and reported through <c>onFatal</c>, instead of escaping the thread and crashing the process.
 /// </summary>
 public sealed class ScheduleRunner(
@@ -89,14 +89,16 @@ public sealed class ScheduleRunner(
 
     /// <summary>
     /// Calls the URL for the occurrence due at <paramref name="ran"/>. A failed call is retried every
-    /// <see cref="RetryInterval"/> until it succeeds or the next retry would not come before the next scheduled
-    /// run, which then takes over. Returns the next occurrence; returns at once if the service is stopping.
+    /// <see cref="RetryInterval"/> until it succeeds, as long as the retry can finish (time out at the latest)
+    /// before the next scheduled run, which otherwise takes over. A timed-out call isn't retried: the target may
+    /// still be working on it. Returns the next occurrence; returns at once if the service is stopping.
     /// </summary>
     private DateTimeOffset? RunOccurrence(DateTimeOffset ran, CancellationToken stopping)
     {
         for (var attempt = 1; ; attempt++)
         {
             var attemptStarted = timeProvider.GetUtcNow();
+            var attemptTimestamp = timeProvider.GetTimestamp(); // monotonic, for the duration
             InvocationResult? result = null;
             Exception? unexpected = null;
             try
@@ -116,7 +118,7 @@ public sealed class ScheduleRunner(
 
             var now = timeProvider.GetUtcNow();
             var next = NextAfter(ran, now);
-            var duration = result?.Duration ?? now - attemptStarted;
+            var duration = result?.Duration ?? timeProvider.GetElapsedTime(attemptTimestamp);
             var onAttempt = attempt > 1 ? $" on attempt {attempt}" : "";
 
             if (result is { IsSuccess: true })
@@ -128,8 +130,17 @@ public sealed class ScheduleRunner(
             }
 
             var error = unexpected is null ? result!.Error : $"Unexpected error: {unexpected.Message}";
+            if (result is { TimedOut: true })
+            {
+                logger.LogError("[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; not retried, as it may still be running; next run {Next}",
+                    schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, Format(next));
+                WarnIfSkipped(ran, attemptStarted, duration, now);
+                return next;
+            }
+
+            // The retry must be over, even if it times out, before the next run is due.
             var retryAt = now + RetryInterval;
-            if (next is null || retryAt < next)
+            if (next is null || retryAt + ActionInvoker.Timeout <= next)
             {
                 logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; retrying at {RetryAt}",
                     schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, Format(retryAt));

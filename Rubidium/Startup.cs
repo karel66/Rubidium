@@ -58,6 +58,22 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         return Logger;
     }
 
+    /// <summary>
+    /// The timeout settings that earlier versions read, where the configuration still sets them. The timeout is now
+    /// fixed, so binding drops them silently; Program warns about each so an admin knows the value doesn't apply.
+    /// </summary>
+    public static IReadOnlyList<string> FindRemovedTimeoutSettings(IConfiguration configuration)
+    {
+        var found = new List<string>();
+        var section = configuration.GetSection(RubidiumOptions.SectionName);
+        if (section["DefaultTimeoutSeconds"] is not null)
+            found.Add($"{RubidiumOptions.SectionName}:DefaultTimeoutSeconds");
+        foreach (var schedule in section.GetSection(nameof(RubidiumOptions.Schedules)).GetChildren())
+            if (schedule["TimeoutSeconds"] is not null)
+                found.Add($"{schedule.Path}:TimeoutSeconds");
+        return found;
+    }
+
     /// <summary>Adds the options (validated at startup), the HTTP invoker and the scheduler.</summary>
     public void ConfigureRubidium(IServiceCollection services)
     {

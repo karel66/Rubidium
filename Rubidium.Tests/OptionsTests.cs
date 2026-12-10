@@ -73,6 +73,20 @@ public class OptionsTests
     }
 
     [Fact]
+    public void Removed_timeout_settings_are_found_so_they_can_be_reported()
+    {
+        var values = OneSchedule();
+        values["Rubidium:DefaultTimeoutSeconds"] = "100";
+        values["Rubidium:Schedules:1:Name"] = "slow";
+        values["Rubidium:Schedules:1:TimeoutSeconds"] = "300";
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+
+        Assert.Equal(["Rubidium:DefaultTimeoutSeconds", "Rubidium:Schedules:1:TimeoutSeconds"],
+            Startup.FindRemovedTimeoutSettings(configuration));
+        Assert.Empty(Startup.FindRemovedTimeoutSettings(new ConfigurationBuilder().AddInMemoryCollection(OneSchedule()).Build()));
+    }
+
+    [Fact]
     public void No_schedules_is_valid()
     {
         Assert.Empty(Errors(Bind([])));

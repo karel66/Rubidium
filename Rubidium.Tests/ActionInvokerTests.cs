@@ -112,6 +112,7 @@ public class ActionInvokerTests
         Assert.False(result.IsSuccess);
         Assert.Null(result.StatusCode);
         Assert.Equal("Timed out after 30 s", result.Error);
+        Assert.True(result.TimedOut);
     }
 
     [Fact]

@@ -75,19 +75,26 @@ the server settings file.
 ### Timeout and retries
 
 A call fails if the response headers haven't arrived within **30 seconds**. This is fixed for every schedule;
-the earlier `TimeoutSeconds` and `DefaultTimeoutSeconds` settings no longer exist and are ignored if still
-present.
+the earlier `TimeoutSeconds` and `DefaultTimeoutSeconds` settings no longer exist. If a settings file still has
+them, they are ignored and a warning naming each one is logged at startup.
 
-A failed call (non-`2xx` status, timeout, connection error) is retried **every minute**, counted from when the
-failed attempt ended, until one succeeds. A retry is only made if it comes before the schedule's next run;
-otherwise the next run takes over and starts its own retries if it fails too. So a schedule that runs every
-minute or more often is never retried, and a nightly one is retried all night until the call goes through. Each
-failure is logged as an error with the time of the retry or of the next run; a retry that succeeds is logged with
-its attempt number:
+A failed call (non-`2xx` status, connection error, unexpected error) is retried **every minute**, counted from
+when the failed attempt ended, until one succeeds. A retry is only made if it can finish, even by timing out,
+before the schedule's next run; otherwise the next run takes over and starts its own retries if it fails too. So
+a schedule that runs every two minutes or more often is never retried, and a nightly one is retried all night
+until the call goes through.
+
+A call that **timed out is not retried**: Rubidium only stopped waiting, and the target may still be doing the
+work, so calling again could start it twice. The next scheduled run calls it again. Action URLs should therefore
+reply within 30 seconds; for longer work, start it and reply at once (e.g. `202 Accepted`).
+
+Each failure is logged as an error with the time of the retry or of the next run; a retry that succeeds is logged
+with its attempt number:
 
 ```
-[nightly-sync] GET https://app.local/jobs/sync failed after 30004 ms: Timed out after 30 s; retrying at 2026-12-09 02:01:30 +01:00
+[nightly-sync] GET https://app.local/jobs/sync failed after 12 ms: HTTP 503 Service Unavailable; retrying at 2026-12-09 02:01:00 +01:00
 [nightly-sync] GET https://app.local/jobs/sync -> 200 in 412 ms on attempt 2; next run 2026-12-10 02:00:00 +01:00
+[nightly-sync] GET https://app.local/jobs/sync failed after 30004 ms: Timed out after 30 s; not retried, as it may still be running; next run 2026-12-10 02:00:00 +01:00
 ```
 
 Each attempt carries a new TOTP code. Stopping the service ends any wait for a retry.
@@ -167,7 +174,7 @@ as `***` (e.g. `https://app.local/run?apiKey=***`). The real URL is still the on
 
 ```
 2026-12-08 02:00:00.214 +01:00 [INF] [nightly-sync] GET https://app.local/jobs/sync -> 200 in 212 ms; next run 2026-12-09 02:00:00 +01:00
-2026-12-08 02:00:30.006 +01:00 [ERR] [heartbeat] GET http://localhost:5000/ping failed after 30004 ms: Timed out after 30 s; next run 2026-12-08 01:01:00 +00:00
+2026-12-08 02:00:30.006 +01:00 [ERR] [heartbeat] GET http://localhost:5000/ping failed after 30004 ms: Timed out after 30 s; not retried, as it may still be running; next run 2026-12-08 01:01:00 +00:00
 2026-12-08 02:00:30.007 +01:00 [WRN] [heartbeat] The run took 30004 ms, so 1 scheduled run(s) were skipped.
 ```
 

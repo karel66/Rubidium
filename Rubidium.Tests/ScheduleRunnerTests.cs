@@ -198,12 +198,55 @@ public sealed class ScheduleRunnerTests : IDisposable
         for (var retry = 0; retry < 4; retry++) // 12:06, 12:07, 12:08, 12:09
             Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
         _h.RunnerClock.CompleteNextWait(); // 12:09 failed; a retry at 12:10 would meet the next run, so that takes over
+        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.NextWait()); // the 12:10 run failed and waits to retry
 
         Assert.Equal(Enumerable.Range(5, 6).Select(m => Harness.Start.AddMinutes(m)), _h.Http.Requests.Select(r => r.At));
         var errors = Logs(LogLevel.Error).Select(e => e.Message).ToList();
         Assert.Equal("[job] GET http://app.local/job failed after 0 ms on attempt 5: HTTP 503 Service Unavailable; next run 2026-12-08 12:10:00 +00:00", errors[4]);
         Assert.Equal("[job] GET http://app.local/job failed after 0 ms: HTTP 503 Service Unavailable; retrying at 2026-12-08 12:11:00 +00:00", errors[5]);
         Assert.Empty(Logs(LogLevel.Warning));
+    }
+
+    [Fact]
+    public void No_retry_starts_unless_it_can_finish_before_the_next_run()
+    {
+        _h.Http.Respond = (_, _) =>
+        {
+            // The call ends at 12:08:45 by the wall clock: a retry at 12:09:45 could still be timing out at 12:10.
+            _h.RunnerClock.WallClockShift = TimeSpan.FromMinutes(3.75);
+            return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        };
+        Start("0 */5 * * * *");
+
+        WaitForFirstRunAtFivePast();
+        _h.RunnerClock.NextWait(); // waiting for 12:10
+
+        Assert.Single(_h.Http.Requests);
+        Assert.Equal("[job] GET http://app.local/job failed after 0 ms: HTTP 503 Service Unavailable; next run 2026-12-08 12:10:00 +00:00",
+            Assert.Single(Logs(LogLevel.Error)).Message);
+    }
+
+    [Fact]
+    public void A_timed_out_call_is_not_retried()
+    {
+        using var inFlight = new ManualResetEventSlim();
+        _h.Http.Respond = (_, token) =>
+        {
+            inFlight.Set();
+            token.WaitHandle.WaitOne();
+            token.ThrowIfCancellationRequested();
+            return null!;
+        };
+        Start("0 */5 * * * *");
+
+        WaitForFirstRunAtFivePast();
+        Assert.True(inFlight.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        _h.Clock.Advance(Http.ActionInvoker.Timeout);
+        _h.RunnerClock.NextWait(); // waiting for 12:10, not for a retry
+
+        Assert.Single(_h.Http.Requests);
+        Assert.Equal("[job] GET http://app.local/job failed after 30000 ms: Timed out after 30 s; not retried, as it may still be running; next run 2026-12-08 12:10:00 +00:00",
+            Assert.Single(Logs(LogLevel.Error)).Message);
     }
 
     [Fact]

@@ -44,7 +44,7 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
             return new InvocationResult(false, null, timeProvider.GetElapsedTime(started),
-                $"Timed out after {Timeout.TotalSeconds:0.#} s");
+                $"Timed out after {Timeout.TotalSeconds:0.#} s", TimedOut: true);
         }
         catch (HttpRequestException ex)
         {
