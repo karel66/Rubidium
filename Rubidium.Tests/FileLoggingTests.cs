@@ -1,4 +1,4 @@
-using Rubidium;
+using Microsoft.Extensions.Configuration;
 using Rubidium.Logging;
 using Rubidium.Options;
 
@@ -91,11 +91,13 @@ public sealed class FileLoggingTests : IDisposable
     [Fact]
     public void A_logging_value_that_cannot_be_read_names_the_section()
     {
-        var builder = Microsoft.Extensions.Hosting.Host.CreateApplicationBuilder(new Microsoft.Extensions.Hosting.HostApplicationBuilderSettings { ContentRootPath = Path.GetTempPath() });
-        Microsoft.Extensions.Configuration.MemoryConfigurationBuilderExtensions.AddInMemoryCollection(builder.Configuration,
-            new Dictionary<string, string?> { ["Rubidium:Logging:MinimumLevel"] = "Info", ["Rubidium:Logging:Directory"] = _root });
+        var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Rubidium:Logging:MinimumLevel"] = "Info", ["Rubidium:Logging:Directory"] = _root })
+            .Build();
+        var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = "Production" };
+        var startup = new Startup(configuration, environment, _root);
 
-        var ex = Assert.Throws<InvalidConfigurationException>(() => builder.AddRubidiumLogging(_root));
+        var ex = Assert.Throws<InvalidConfigurationException>(() => startup.ConfigureLogging(new Microsoft.Extensions.DependencyInjection.ServiceCollection()));
 
         Assert.StartsWith("The Rubidium:Logging settings are invalid, so no log file could be started:", ex.Message);
         Assert.Contains("MinimumLevel", ex.Message);

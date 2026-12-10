@@ -1,4 +1,4 @@
-using Microsoft.Extensions.Configuration;
+﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Rubidium.Http;
@@ -26,17 +26,17 @@ public sealed class EndToEndTests : IDisposable
 
     private (IHost Host, Serilog.Core.Logger Logger) BuildHost(Dictionary<string, string?> settings)
     {
-        // Content root is an empty folder, so the shipped appsettings.json doesn't mix into the test settings.
-        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
-        {
-            ContentRootPath = _root,
-            EnvironmentName = Environments.Production,
-        });
+        // The same builder as Program. Content root is an empty folder, so the shipped appsettings.json doesn't
+        // mix into the test settings.
         settings.TryAdd("Rubidium:Seed", TestSeed.Value);
-        builder.Configuration.AddInMemoryCollection(settings);
-        var logger = builder.AddRubidiumLogging(_root);
-        builder.Services.AddRubidium(builder.Configuration);
-        return (builder.Build(), logger);
+        Startup? startup = null;
+        var host = Program.CreateHostBuilder(
+                ["--contentRoot", _root, "--environment", Environments.Production],
+                baseDirectory: _root,
+                startupCreated: s => startup = s)
+            .ConfigureAppConfiguration(config => config.AddInMemoryCollection(settings))
+            .Build();
+        return (host, startup!.Logger!);
     }
 
     private string ReadLog() =>

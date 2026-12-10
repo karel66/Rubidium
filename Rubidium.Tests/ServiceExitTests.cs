@@ -16,7 +16,7 @@ public class ServiceExitTests
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
         builder.Configuration.AddInMemoryCollection(settings);
         builder.Services.AddSingleton<IHostLifetime>(lifetime);
-        builder.Services.AddRubidium(builder.Configuration);
+        new Startup(builder.Configuration, builder.Environment, AppContext.BaseDirectory).ConfigureRubidium(builder.Services);
         return (builder.Build(), lifetime);
     }
 
