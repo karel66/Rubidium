@@ -1,7 +1,9 @@
-﻿using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Rubidium.Http;
+using Rubidium.Options;
 using Rubidium.Tests.Support;
 
 namespace Rubidium.Tests;
@@ -16,7 +18,13 @@ public sealed class EndToEndTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "rubidium-e2e-" + Guid.NewGuid().ToString("N"));
     private readonly TestWebServer _server = new();
 
-    public EndToEndTests() => Directory.CreateDirectory(_root);
+    public EndToEndTests() => Directory.CreateDirectory(AppFolder);
+
+    /// <summary>
+    /// The content root, like the folder of Rubidium.exe. It is a subfolder so the server settings file
+    /// (..\config) is inside the test folder too. Empty, so the shipped appsettings.json doesn't mix in.
+    /// </summary>
+    private string AppFolder => Path.Combine(_root, "app");
 
     public void Dispose()
     {
@@ -26,12 +34,16 @@ public sealed class EndToEndTests : IDisposable
 
     private (IHost Host, Serilog.Core.Logger Logger) BuildHost(Dictionary<string, string?> settings)
     {
-        // The same builder as Program. Content root is an empty folder, so the shipped appsettings.json doesn't
-        // mix into the test settings.
         settings.TryAdd("Rubidium:Seed", TestSeed.Value);
+        return BuildHost(settings, []);
+    }
+
+    /// <summary>The same builder as Program; <paramref name="settings"/> override every other source.</summary>
+    private (IHost Host, Serilog.Core.Logger Logger) BuildHost(Dictionary<string, string?> settings, string[] args)
+    {
         Startup? startup = null;
         var host = Program.CreateHostBuilder(
-                ["--contentRoot", _root, "--environment", Environments.Production],
+                ["--contentRoot", AppFolder, "--environment", Environments.Production, .. args],
                 baseDirectory: _root,
                 startupCreated: s => startup = s)
             .ConfigureAppConfiguration(config => config.AddInMemoryCollection(settings))
@@ -116,5 +128,42 @@ public sealed class EndToEndTests : IDisposable
         }
 
         Assert.Empty(_server.Requests);
+    }
+
+    [Fact]
+    public void Server_settings_override_appsettings_and_the_command_line_overrides_both()
+    {
+        const string serverSeed = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+        File.WriteAllText(Path.Combine(AppFolder, "appsettings.json"), """
+            { "Rubidium": { "Seed": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "DefaultTimeoutSeconds": 100, "DefaultTimeZone": "UTC", "Schedules": [] } }
+            """);
+        Directory.CreateDirectory(Path.Combine(_root, "config"));
+        File.WriteAllText(Path.Combine(_root, "config", "appsettings.json"), $$"""
+            { "Rubidium": { "Seed": "{{serverSeed}}", "DefaultTimeoutSeconds": 5,
+              "Schedules": [ { "Name": "server-job", "Cron": "0 2 * * *", "Url": "http://127.0.0.1:5000/job" } ] } }
+            """);
+
+        Assert.Equal(Path.Combine(_root, "config", "appsettings.json"), Program.ServerSettingsPath(AppFolder));
+        var (host, logger) = BuildHost([], ["--Rubidium:DefaultTimeoutSeconds=7"]);
+        using (logger)
+        using (host)
+        {
+            var options = host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value;
+
+            Assert.Equal(serverSeed, options.Seed);                       // server file over appsettings.json
+            Assert.Equal("server-job", Assert.Single(options.Schedules).Name);
+            Assert.True(options.Schedules[0].Enabled);
+            Assert.Equal("UTC", options.DefaultTimeZone);                  // kept from appsettings.json
+            Assert.Equal(7, options.DefaultTimeoutSeconds);                // command line over the server file
+        }
+    }
+
+    [Fact]
+    public void A_missing_server_settings_file_is_fine()
+    {
+        var (host, logger) = BuildHost(new() { ["Rubidium:Schedules:0:Name"] = "only", ["Rubidium:Schedules:0:Cron"] = "0 2 * * *", ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:5000/" });
+        using (logger)
+        using (host)
+            Assert.Equal("only", Assert.Single(host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value.Schedules).Name);
     }
 }

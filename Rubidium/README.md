@@ -11,8 +11,25 @@ at every occurrence Rubidium sends an HTTP `GET` to the URL and logs the result 
 
 ## Configuration
 
-All settings are in `appsettings.json` next to `Rubidium.exe`, in the `Rubidium` section.
-Changes take effect when the service is restarted.
+Settings are in the `Rubidium` section of two files, read in this order:
+
+1. `appsettings.json` next to `Rubidium.exe`: the shipped defaults, replaced by each new release.
+2. `..\config\appsettings.json`, the **server settings file**: one folder up from `Rubidium.exe`, then `config`.
+   With the install folder used below that is `C:\Services\config\appsettings.json`. It is not part of the
+   published package, so a new release never overwrites it. Put each server's `Seed` and `Schedules` here, and
+   any other setting you want to differ from the shipped one. It is optional; the log says at startup whether
+   it was found.
+
+A setting in the server file overrides the same setting in `appsettings.json`; settings it leaves out keep their
+shipped value. Environment variables (`Rubidium__Seed`) and command-line arguments (`--Rubidium:Seed=...`)
+override both. Changes take effect when the service is restarted. The repository has a template in
+`config\appsettings.json`, which `dotnet run` also picks up during development.
+
+Lists such as `Schedules` merge by position, not by name: the first schedule in the server file overrides the
+first one in `appsettings.json` setting by setting. So keep `Schedules` in one file only; the shipped
+`appsettings.json` has none.
+
+All settings, as they could appear in either file:
 
 ```json
 {
@@ -54,8 +71,8 @@ Changes take effect when the service is restarted.
 | `DefaultTimeoutSeconds` | `100` | Timeout for schedules that don't set their own. |
 
 The service also starts with no schedules, or with all of them disabled: it then calls nothing and logs a
-warning. The shipped `appsettings.json` has only a disabled example, so a fresh install runs idle until you
-enable a schedule.
+warning. The shipped `appsettings.json` has no schedules, so a fresh install runs idle until you add some to
+the server settings file.
 
 ### Authorization (TOTP)
 
@@ -74,16 +91,16 @@ the request is sent. The server that checks it must use the same seed, digit cou
 changes every second, the server should also accept a few steps either side of its own time, to allow for clock
 drift and the time the request takes; keep both machines synchronised with NTP.
 
-The shipped `appsettings.json` contains a sample seed. Replace it with a new random seed for each installation
-and give the same value to the server. A missing or malformed seed stops the service at startup. To make one in
+The shipped `appsettings.json` contains a sample seed. Set a new random seed for each installation in the
+server settings file and give the same value to the server. A missing or malformed seed stops the service at startup. To make one in
 PowerShell:
 
 ```powershell
 $a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; $b = [byte[]]::new(32); [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); -join ($b | ForEach-Object { $a[$_ % 32] })
 ```
 
-The seed is a secret: anyone who has it can make valid codes. Limit read access to `appsettings.json` (the
-service account and administrators), and prefer `https://` URLs so codes can't be read off the network. .NET
+The seed is a secret: anyone who has it can make valid codes. Limit read access to the server settings file (the
+service account and administrators; see Deploy), and prefer `https://` URLs so codes can't be read off the network. .NET
 drops the `Authorization` header when a URL redirects, so a redirected call arrives without it.
 
 ### Cron expressions
@@ -167,7 +184,14 @@ dotnet run
 
    The folder then holds `Rubidium.exe` and `appsettings.json`.
 
-2. Edit `C:\Services\Rubidium\appsettings.json`: set the `Seed` and add or enable your schedules.
+2. Create the server settings file `C:\Services\config\appsettings.json` (copy the repository's
+   `config\appsettings.json` as a start), set the `Seed` and add your schedules. Then let only administrators,
+   SYSTEM and the service account read it, since it holds the seed (run this after step 3 has created the
+   service account):
+
+   ```powershell
+   icacls.exe C:\Services\config\appsettings.json /inheritance:r /grant "Administrators:F" "SYSTEM:F" "NT SERVICE\Rubidium:R"
+   ```
 
 3. In an elevated PowerShell, create the service, run it as the virtual account `NT SERVICE\Rubidium`, and set
    it to restart 1 minute after a crash (twice; the count resets after a day). A stop because of a startup error
@@ -199,7 +223,8 @@ dotnet run
    Start-Service Rubidium
    ```
 
-To update, stop the service, replace `Rubidium.exe` (keep your `appsettings.json`) and start it again.
+To update, stop the service, publish again (both `Rubidium.exe` and `appsettings.json` may be replaced; your
+settings are in `C:\Services\config`) and start it again.
 To remove the service (program files and logs are kept), in an elevated PowerShell:
 
 ```powershell
@@ -216,7 +241,7 @@ sc.exe delete Rubidium
 
   | Code | Message in event 7023 | Meaning |
   |---|---|---|
-  | 13 | The data is invalid. | `appsettings.json` is malformed or a setting is invalid, including the `Rubidium:Logging` settings. |
+  | 13 | The data is invalid. | `appsettings.json` or the server settings file is malformed, or a setting is invalid, including the `Rubidium:Logging` settings. |
   | 1064 | An exception occurred in the service... | Any other error, such as a log folder that can't be written. |
 
   Read the newest log file; configuration errors are listed there. If there is no new log file,

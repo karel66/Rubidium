@@ -210,8 +210,9 @@ public class OptionsTests
         var options = new RubidiumOptions();
         new ConfigurationBuilder().AddJsonFile(path).Build().GetSection(RubidiumOptions.SectionName).Bind(options);
 
-        // Valid as shipped: a seed and only a disabled example schedule, so a fresh install starts and runs idle.
+        // Valid as shipped: a seed and no schedules, so a fresh install starts and runs idle. Schedules belong in
+        // the server settings file; any here would merge with those by position.
         Assert.Empty(Errors(options));
-        Assert.DoesNotContain(options.Schedules, s => s.Enabled);
+        Assert.Empty(options.Schedules);
     }
 }
