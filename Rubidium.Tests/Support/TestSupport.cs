@@ -160,3 +160,20 @@ internal sealed class Harness
     public ScheduleRunner Runner(Schedule schedule, Action<Exception>? onFatal = null) =>
         new(schedule, Invoker, RunnerClock, Log, onFatal);
 }
+
+/// <summary>A clock that throws: stands in for an internal bug in a runner, outside the HTTP call.</summary>
+internal sealed class BrokenClock : TimeProvider
+{
+    public const string Message = "The clock broke.";
+
+    public override DateTimeOffset GetUtcNow() => throw new InvalidOperationException(Message);
+}
+
+/// <summary>A logger whose every write fails.</summary>
+internal sealed class ThrowingLogger : ILogger
+{
+    public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+    public bool IsEnabled(LogLevel logLevel) => true;
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+        throw new IOException("The log is unavailable.");
+}

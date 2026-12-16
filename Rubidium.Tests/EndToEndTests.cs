@@ -249,4 +249,35 @@ public sealed class EndToEndTests : IDisposable
         using var host = BuildHost(new() { ["Rubidium:Schedules:0:Name"] = "only", ["Rubidium:Schedules:0:Cron"] = "0 2 * * *", ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:5000/" });
         Assert.Equal("only", Assert.Single(host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value.Schedules).Name);
     }
+
+    [Fact]
+    public void A_crash_is_written_to_the_log_file_without_disposing_the_host()
+    {
+        using var host = BuildHost(new());
+        var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger(Program.ServiceName);
+
+        Program.ReportCrash(logger, host.Services.GetRequiredService<Rubidium.Logging.FileLog>(), new InvalidOperationException("kaboom"));
+
+        var log = ReadLog();
+        Assert.Contains("Rubidium crashed because of an unexpected error.", log);
+        Assert.Contains("kaboom", log);
+        Assert.NotNull(host.Services.GetService<IServiceFailure>()); // still usable: the host was not disposed
+    }
+
+    [Fact]
+    public void A_build_failure_after_the_log_file_started_is_written_to_it()
+    {
+        Rubidium.Logging.FileLog? fileLog = null;
+        var builder = Program.CreateHostBuilder(["--contentRoot", AppFolder, "--environment", Environments.Production],
+                baseDirectory: _root, fileLogCreated: l => fileLog = l)
+            .ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?> { ["Rubidium:Seed"] = TestSeed.Value }))
+            .ConfigureServices(_ => throw new InvalidOperationException("late failure"));
+        var ex = Assert.Throws<InvalidOperationException>(() => builder.Build());
+
+        Assert.Equal(ExitCodes.Error, Program.ReportBuildFailure(ex, fileLog));
+
+        var log = ReadLog();
+        Assert.Contains("Rubidium did not start because of an error.", log);
+        Assert.Contains("late failure", log);
+    }
 }

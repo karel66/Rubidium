@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Rubidium.Authentication;
-using Rubidium.Http;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Options;
@@ -28,11 +27,6 @@ public sealed class RubidiumConfigParser(TimeProvider timeProvider)
 
         if (!Totp.TryCreate(options.Seed, timeProvider, out var totp, out var seedError))
             errors.Add($"Rubidium:{seedError}");
-
-        if (!Schedule.TryParseTimeZone(options.DefaultTimeZone, out _))
-            errors.Add($"Rubidium:DefaultTimeZone '{options.DefaultTimeZone}' is not a known time zone.");
-        if (!ActionInvoker.IsValidTimeout(options.DefaultTimeoutSeconds))
-            errors.Add($"Rubidium:DefaultTimeoutSeconds {options.DefaultTimeoutSeconds} {ActionInvoker.TimeoutRule}");
 
         var scheduleResult = ScheduleParser.ParseAll(options);
         errors.AddRange(scheduleResult.Errors);

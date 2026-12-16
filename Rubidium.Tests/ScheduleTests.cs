@@ -30,4 +30,15 @@ public class ScheduleTests
         Assert.Throws<ArgumentException>(() => new Schedule("job", "* * * * *", cron, new Uri("ftp://app.local/file"), TimeZoneInfo.Utc, timeout));
         Assert.Throws<ArgumentException>(() => new Schedule("job", "* * * * *", cron, url, TimeZoneInfo.Utc, TimeSpan.Zero));
     }
+
+    [Fact]
+    public void A_with_copy_cannot_remove_the_cron_text_or_time_zone()
+    {
+        var schedule = new Schedule("job", "* * * * *", CronExpression.Parse("* * * * *"), new Uri("https://app.local/run"),
+            TimeZoneInfo.Utc, TimeSpan.FromSeconds(30));
+
+        Assert.Throws<ArgumentNullException>(() => schedule with { CronText = null! });
+        Assert.Throws<ArgumentNullException>(() => schedule with { Cron = null! });
+        Assert.Throws<ArgumentNullException>(() => schedule with { TimeZone = null! });
+    }
 }

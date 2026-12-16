@@ -306,21 +306,57 @@ public sealed class ScheduleRunnerTests : IDisposable
     }
 
     [Fact]
-    public async Task An_unexpected_exception_from_the_invoker_ends_the_runner_and_calls_onFatal()
+    public void An_unexpected_exception_from_the_invoker_is_logged_and_retried_without_stopping_the_service()
     {
         Exception? fatal = null;
-        _h.Http.Respond = (_, _) => throw new InvalidOperationException("boom");
-        _runner = _h.Runner(Harness.Schedule("*/10 * * * * *"), onFatal: ex => fatal = ex);
+        var calls = 0;
+        _h.Http.Respond = (_, _) => ++calls == 1
+            ? throw new InvalidOperationException("boom")
+            : new HttpResponseMessage(HttpStatusCode.OK);
+        _runner = _h.Runner(Harness.Schedule("0 */5 * * * *"), onFatal: ex => fatal = ex);
         _runner.Start(_stopping.Token);
 
-        _h.RunnerClock.CompleteNextWait();
+        WaitForFirstRunAtFivePast();
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.CompleteNextWait());
+        _h.RunnerClock.NextWait(); // succeeded: now waiting for 12:10
+
+        Assert.Equal(2, _h.Http.Requests.Count);
+        var error = Assert.Single(Logs(LogLevel.Error));
+        Assert.Equal("[job] GET http://app.local/job failed after 0 ms: Unexpected error: boom; retrying at 2026-12-08 12:06:00 +00:00",
+            error.Message);
+        Assert.Equal("boom", error.Exception?.Message);
+        Assert.Null(fatal);
+        Assert.True(_runner.IsRunning);
+    }
+
+    [Fact]
+    public async Task An_internal_error_ends_the_runner_and_calls_onFatal()
+    {
+        Exception? fatal = null;
+        _runner = new ScheduleRunner(Harness.Schedule("*/10 * * * * *"), _h.Invoker, new BrokenClock(), _h.Log,
+            onFatal: ex => fatal = ex);
+        _runner.Start(_stopping.Token);
+
         await _runner.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         Assert.False(_runner.IsRunning);
-        Assert.Equal("boom", Assert.IsType<InvalidOperationException>(fatal).Message);
+        Assert.Equal(BrokenClock.Message, Assert.IsType<InvalidOperationException>(fatal).Message);
         var critical = Assert.Single(Logs(LogLevel.Critical));
-        Assert.Equal("boom", critical.Exception?.Message);
+        Assert.Equal(BrokenClock.Message, critical.Exception?.Message);
         Assert.Equal("[job] Stopped because of an unexpected error; stopping the service.", critical.Message);
+    }
+
+    [Fact]
+    public async Task onFatal_is_called_even_when_logging_the_error_fails()
+    {
+        Exception? fatal = null;
+        _runner = new ScheduleRunner(Harness.Schedule("*/10 * * * * *"), _h.Invoker, new BrokenClock(), new ThrowingLogger(),
+            onFatal: ex => fatal = ex);
+        _runner.Start(_stopping.Token);
+
+        await _runner.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.IsType<InvalidOperationException>(fatal);
     }
 
     [Fact]

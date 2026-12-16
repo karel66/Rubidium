@@ -77,14 +77,12 @@ public class SchedulerServiceTests
     public async Task An_unexpected_error_in_a_runner_stops_the_service_with_an_error_code()
     {
         var h = new Harness();
-        h.Http.Respond = (_, _) => throw new InvalidOperationException("boom");
         var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a")], DisabledCount: 0);
         using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
-        using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, h.Failure, loggers, NullLogger<SchedulerService>.Instance);
+        using var service = new SchedulerService(schedules, h.Invoker, new BrokenClock(), h.Failure, loggers, NullLogger<SchedulerService>.Instance);
         var ct = TestContext.Current.CancellationToken;
 
         await service.StartAsync(ct);
-        h.RunnerClock.CompleteNextWait();
 
         Assert.True(h.Failure.Stopped.Wait(TimeSpan.FromSeconds(5), ct), "The service was not stopped.");
         Assert.Equal(Hosting.ExitCodes.Error, h.Failure.ExitCode);

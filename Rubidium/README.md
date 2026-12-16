@@ -93,7 +93,7 @@ well below the schedule's interval too: a call that runs past the next occurrenc
 
 The `Started:` line logged for each schedule shows the timeout it uses.
 
-A failed call (non-`2xx` status, including `3xx` redirects, or a connection error) is retried **every minute**, counted from
+A failed call (non-`2xx` status, including `3xx` redirects, a connection error, or any other error while calling) is retried **every minute**, counted from
 when the failed attempt ended, until one succeeds. A retry is only made if it can finish, even by timing out,
 with 5 seconds to spare before the schedule's next run. With the default 30-second timeout, the failed attempt
 must end at least 1 minute 35 seconds before the next run, and the retry then starts at least 35 seconds before

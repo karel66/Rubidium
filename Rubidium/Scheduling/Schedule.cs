@@ -7,15 +7,14 @@ namespace Rubidium.Scheduling;
 public sealed record Schedule
 {
     private readonly string _name = "";
+    private readonly string _cronText = "";
+    private readonly CronExpression _cron = null!;
     private readonly Uri _url = null!;
+    private readonly TimeZoneInfo _timeZone = null!;
     private readonly TimeSpan _timeout;
 
     public Schedule(string Name, string CronText, CronExpression Cron, Uri Url, TimeZoneInfo TimeZone, TimeSpan Timeout)
     {
-        ArgumentNullException.ThrowIfNull(CronText);
-        ArgumentNullException.ThrowIfNull(Cron);
-        ArgumentNullException.ThrowIfNull(TimeZone);
-
         this.Name = Name;
         this.CronText = CronText;
         this.Cron = Cron;
@@ -32,9 +31,18 @@ public sealed record Schedule
             : throw new ArgumentException("Schedule name is required.", nameof(Name));
     }
 
-    public string CronText { get; init; }
+    // The checks live in the setters, not the constructor, so a `with` copy can't skip them.
+    public string CronText
+    {
+        get => _cronText;
+        init => _cronText = value ?? throw new ArgumentNullException(nameof(CronText));
+    }
 
-    public CronExpression Cron { get; init; }
+    public CronExpression Cron
+    {
+        get => _cron;
+        init => _cron = value ?? throw new ArgumentNullException(nameof(Cron));
+    }
 
     public Uri Url
     {
@@ -44,7 +52,11 @@ public sealed record Schedule
             : throw new ArgumentException("Schedule URL must be an absolute http or https URL.", nameof(Url));
     }
 
-    public TimeZoneInfo TimeZone { get; init; }
+    public TimeZoneInfo TimeZone
+    {
+        get => _timeZone;
+        init => _timeZone = value ?? throw new ArgumentNullException(nameof(TimeZone));
+    }
 
     /// <summary>How long a call may take to return its response headers.</summary>
     public TimeSpan Timeout

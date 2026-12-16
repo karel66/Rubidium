@@ -10,6 +10,10 @@ public sealed record ScheduleParseResult(ScheduleSet Schedules, IReadOnlyList<st
 
 public static class ScheduleParser
 {
+    /// <summary>
+    /// Parses one schedule. An invalid default time zone or timeout makes a schedule that relies on it fail without
+    /// an error of its own: <see cref="ParseAll"/> reports the default once instead.
+    /// </summary>
     public static bool TryParse(ScheduleOptions options, RubidiumOptions defaults,
         [NotNullWhen(true)] out Schedule? schedule, out List<string> errors)
     {
@@ -61,6 +65,13 @@ public static class ScheduleParser
     {
         var enabled = new List<Schedule>();
         var errors = new List<string>();
+
+        // Reported once here, not for every schedule; TryParse then rejects the schedules that rely on them.
+        if (!Schedule.TryParseTimeZone(options.DefaultTimeZone, out _))
+            errors.Add($"Rubidium:DefaultTimeZone '{options.DefaultTimeZone}' is not a known time zone.");
+        if (!ActionInvoker.IsValidTimeout(options.DefaultTimeoutSeconds))
+            errors.Add($"Rubidium:DefaultTimeoutSeconds {options.DefaultTimeoutSeconds} {ActionInvoker.TimeoutRule}");
+
         for (var i = 0; i < options.Schedules.Count; i++)
         {
             var scheduleOptions = options.Schedules[i];

@@ -31,6 +31,8 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
     /// <summary>
     /// Replaces all logging providers (including the Event Log one that UseWindowsService adds) with the rolling
     /// file logger owned and disposed by the host. Throws if the log settings are invalid or the folder can't be written.
+    /// The file is also registered as a <see cref="FileLog"/>, so Program can flush it when the process is crashing;
+    /// as an instance registration the container never disposes it (the Serilog provider does).
     /// </summary>
     public void ConfigureLogging(IServiceCollection services)
     {
@@ -49,6 +51,7 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         var logger = FileLogging.CreateLogger(options, baseDirectory, writeToConsole: Environment.IsDevelopment());
         services.AddLogging(logging => logging.ClearProviders());
         services.AddSerilog(logger, dispose: true);
+        services.AddSingleton(new FileLog(logger));
     }
 
     /// <summary>Adds the options (validated and parsed once at startup), the HTTP invoker and the scheduler.</summary>

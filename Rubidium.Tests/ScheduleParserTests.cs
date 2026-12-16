@@ -140,4 +140,22 @@ public class ScheduleParserTests
             ["Rubidium:Schedules:0: Name is required.", $"Schedule 'x': {cronError}", "Schedule name 'x' is used more than once."],
             ScheduleParser.ParseAll(options).Errors);
     }
+
+    [Theory]
+    [InlineData("Mars/Base", 30, "Rubidium:DefaultTimeZone 'Mars/Base' is not a known time zone.")]
+    [InlineData("UTC", 5, "Rubidium:DefaultTimeoutSeconds 5 must be between 11 and 3600 seconds (more than the 10-second connect timeout).")]
+    public void ParseAll_reports_an_invalid_default_instead_of_silently_dropping_schedules(string zone, int timeout, string expected)
+    {
+        var options = new RubidiumOptions
+        {
+            DefaultTimeZone = zone,
+            DefaultTimeoutSeconds = timeout,
+            Schedules = [new() { Name = "a", Cron = "* * * * *", Url = "http://localhost/a" }],
+        };
+
+        var result = ScheduleParser.ParseAll(options);
+
+        Assert.Empty(result.Schedules.Enabled);
+        Assert.Equal([expected], result.Errors);
+    }
 }

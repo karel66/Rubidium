@@ -6,8 +6,9 @@ namespace Rubidium.Scheduling;
 /// Runs one schedule in its own isolated async loop: wait for the next occurrence, call the action URL, repeat.
 /// Because the loop is sequential, runs of the same schedule never overlap. If a run lasts past later
 /// occurrences, those are skipped (logged as a warning), not caught up.
-/// A failed HTTP/network call is retried as <see cref="RetryPolicy"/> says; it never ends the schedule. Any unexpected
-/// internal exception ends the loop: it is logged as Critical and reported through <c>onFatal</c> to stop the service.
+/// A failed call is retried as <see cref="RetryPolicy"/> says; it never ends the schedule, even when the invoker throws
+/// something unexpected (logged with its stack trace, then retried like any failure). Only an error in the runner's own
+/// code ends the loop: it is logged as Critical and reported through <c>onFatal</c> to stop the service.
 /// </summary>
 public sealed class ScheduleRunner(
     Schedule schedule, IActionInvoker invoker, TimeProvider timeProvider, ILogger logger, Action<Exception>? onFatal = null)
@@ -42,11 +43,18 @@ public sealed class ScheduleRunner(
             try
             {
                 logger.LogCritical(ex, "[{Schedule}] Stopped because of an unexpected error; stopping the service.", schedule.Name);
+            }
+            catch (Exception)
+            {
+                // The log is unavailable too; stopping the service still matters more.
+            }
+            try
+            {
                 onFatal?.Invoke(ex);
             }
             catch (Exception)
             {
-                // Logging or the stop request failed too; there is nothing left to try.
+                // The stop request failed too; there is nothing left to try.
             }
         }
     }
@@ -80,7 +88,9 @@ public sealed class ScheduleRunner(
         for (var attempt = 1; ; attempt++)
         {
             var attemptStarted = timeProvider.GetUtcNow();
+            var attemptTimestamp = timeProvider.GetTimestamp(); // monotonic, for the duration
             InvocationResult result;
+            Exception? unexpected = null;
             try
             {
                 result = await invoker.InvokeAsync(schedule.Url, schedule.Timeout, stopping).ConfigureAwait(false);
@@ -89,6 +99,14 @@ public sealed class ScheduleRunner(
             {
                 logger.LogInformation("[{Schedule}] Request cancelled because the service is stopping.", schedule.Name);
                 return null;
+            }
+            catch (Exception ex)
+            {
+                // Not an HTTP failure (those come back as a result), but treated like one: log it and retry. One
+                // schedule's odd error must not stop the others.
+                unexpected = ex;
+                result = new InvocationResult(false, null, timeProvider.GetElapsedTime(attemptTimestamp),
+                    $"Unexpected error: {ex.Message}");
             }
 
             var now = timeProvider.GetUtcNow();
@@ -106,13 +124,13 @@ public sealed class ScheduleRunner(
 
             if (RetryPolicy.RetryAt(result, now, next, schedule.Timeout) is { } retryAt)
             {
-                LogFailure(duration, onAttempt, result.Error, "retrying at " + Format(retryAt));
+                LogFailure(unexpected, duration, onAttempt, result.Error, "retrying at " + Format(retryAt));
                 if (!await Waiting.UntilAsync(timeProvider, retryAt, stopping).ConfigureAwait(false))
                     return null;
                 continue;
             }
 
-            LogFailure(duration, onAttempt, result.Error,
+            LogFailure(unexpected, duration, onAttempt, result.Error,
                 (result.TimedOut ? "not retried, as it may still be running; " : "") + "next run " + Format(next));
             WarnIfSkipped(ran, attemptStarted, duration, now);
             return next;
@@ -137,8 +155,8 @@ public sealed class ScheduleRunner(
     }
 
     /// <summary>One line for every failed attempt; <paramref name="then"/> says what happens next.</summary>
-    private void LogFailure(TimeSpan duration, string onAttempt, string? error, string then) =>
-        logger.LogError("[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; {Then}",
+    private void LogFailure(Exception? unexpected, TimeSpan duration, string onAttempt, string? error, string then) =>
+        logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; {Then}",
             schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, then);
 
     /// <summary>
