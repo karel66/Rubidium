@@ -146,8 +146,7 @@ internal sealed class Harness
         RunnerClock = new WaitTrackingTimeProvider(Clock);
         Http = new RecordingHandler(Clock);
         // The invoker uses the plain fake clock so its timeout timers don't show up as runner waits.
-        Assert.True(Totp.TryCreate(TestSeed.Value, Clock, out var totp, out _));
-        Invoker = new ActionInvoker(new HandlerFactory(Http), Clock, totp!);
+        Invoker = new ActionInvoker(new HandlerFactory(Http), Clock);
     }
 
     public static Schedule Schedule(string cron, string name = "job", int timeoutSeconds = 30)

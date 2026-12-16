@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Options;
+using Rubidium.Authentication;
 using Rubidium.Hosting;
 using Rubidium.Http;
 using Rubidium.Logging;
@@ -77,7 +78,10 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         {
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Rubidium/1.0");
-        }).ConfigurePrimaryHttpMessageHandler(ActionInvoker.CreatePrimaryHandler);
+        })
+            .ConfigurePrimaryHttpMessageHandler(ActionInvoker.CreatePrimaryHandler)
+            .AddHttpMessageHandler<TotpAuthorizationHandler>(); // signs every request, retries included
+        services.AddTransient<TotpAuthorizationHandler>();
         services.AddSingleton<ActionInvoker>();
         services.AddSingleton<IActionInvoker>(sp => sp.GetRequiredService<ActionInvoker>());
 

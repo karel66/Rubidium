@@ -17,7 +17,7 @@ public class ArchitectureTests
     [InlineData("Authentication", new string[] { })]
     [InlineData("Hosting", new string[] { })]
     [InlineData("Logging", new string[] { })]
-    [InlineData("Http", new[] { "Authentication" })]
+    [InlineData("Http", new string[] { })]
     [InlineData("Scheduling", new[] { "Http", "Hosting" })]
     [InlineData("Options", new[] { "Scheduling", "Http", "Authentication", "Logging" })]
     public void Module_depends_only_on_its_allowed_modules(string module, string[] allowed)

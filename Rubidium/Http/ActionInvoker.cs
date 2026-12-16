@@ -1,6 +1,3 @@
-using System.Net.Http.Headers;
-using Rubidium.Authentication;
-
 namespace Rubidium.Http;
 
 /// <summary>
@@ -8,12 +5,11 @@ namespace Rubidium.Http;
 /// A 2xx status is success; anything else (including 3xx redirects, which are never followed so Authorization is never
 /// dropped), a timeout or a connection error is a failure. Never throws for HTTP/transport problems; throws
 /// <see cref="OperationCanceledException"/> when <c>stopping</c> is cancelled, and lets unexpected non-HTTP bugs propagate.
-/// Each request carries "Authorization: TOTP &lt;code&gt;", generated just before it is sent.
+/// Authentication is not its concern: the "Rubidium" client's handler pipeline signs each request (see Startup).
 /// </summary>
-public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProvider timeProvider, Totp totp) : IActionInvoker
+public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProvider timeProvider) : IActionInvoker
 {
     public const string HttpClientName = "Rubidium";
-    public const string AuthorizationScheme = "TOTP";
 
     /// <summary>
     /// How long connecting (DNS lookup, TCP and TLS) may take, within the call's timeout (which validation keeps
@@ -40,7 +36,7 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
 
     /// <summary>
     /// The handler behind the "Rubidium" client. A short connect timeout makes an unreachable server a retried
-    /// failure instead of a timeout, and disabling auto-redirect ensures Authorization: TOTP is never silently stripped.
+    /// failure instead of a timeout, and disabling auto-redirect ensures the Authorization header is never silently stripped.
     /// </summary>
     public static SocketsHttpHandler CreatePrimaryHandler() =>
         new() { ConnectTimeout = ConnectTimeout, AllowAutoRedirect = false };
@@ -58,8 +54,6 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
         {
             var client = httpClientFactory.CreateClient(HttpClientName);
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            // A code is valid for one second only, so it is made as late as possible.
-            request.Headers.Authorization = new AuthenticationHeaderValue(AuthorizationScheme, totp.Current());
             // Only the status matters, so the body is never read.
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token)
                 .ConfigureAwait(false);

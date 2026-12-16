@@ -1,6 +1,5 @@
 using System.Net;
 using Microsoft.Extensions.Time.Testing;
-using Rubidium.Authentication;
 using Rubidium.Http;
 using Rubidium.Tests.Support;
 
@@ -13,35 +12,7 @@ public class ActionInvokerTests
 
     private readonly FakeTimeProvider _time = new();
 
-    private IActionInvoker Invoker(StubHandler handler)
-    {
-        Assert.True(Totp.TryCreate(TestSeed.Value, _time, out var totp, out _));
-        return new ActionInvoker(new StubFactory(handler), _time, totp!);
-    }
-
-    [Fact]
-    public async Task Sends_a_totp_code_for_the_current_second_in_the_authorization_header()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK));
-        var invoker = Invoker(handler);
-        var key = Base32.Decode(TestSeed.Value);
-
-        await invoker.InvokeAsync(Url, JobTimeout, ct);
-        _time.Advance(TimeSpan.FromSeconds(1));
-        await invoker.InvokeAsync(Url, JobTimeout, ct);
-
-        var seconds = _time.GetUtcNow().ToUnixTimeSeconds();
-        Assert.Collection(handler.Requests,
-            r => AssertAuthorization(r, Totp.Compute(key, seconds - 1)),
-            r => AssertAuthorization(r, Totp.Compute(key, seconds)));
-
-        static void AssertAuthorization(HttpRequestMessage request, string code)
-        {
-            Assert.Equal("TOTP", request.Headers.Authorization?.Scheme);
-            Assert.Equal(code, request.Headers.Authorization?.Parameter);
-        }
-    }
+    private IActionInvoker Invoker(StubHandler handler) => new ActionInvoker(new StubFactory(handler), _time);
 
     [Fact]
     public async Task Sends_get_to_the_action_url()
