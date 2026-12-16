@@ -109,7 +109,7 @@ public sealed class ScheduleRunner(
             Exception? unexpected = null;
             try
             {
-                result = invoker.Invoke(schedule, stopping);
+                result = invoker.Invoke(schedule.Url, schedule.Timeout, stopping);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {

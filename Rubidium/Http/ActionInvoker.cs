@@ -1,11 +1,10 @@
 using System.Net.Http.Headers;
 using Rubidium.Authentication;
-using Rubidium.Scheduling;
 
 namespace Rubidium.Http;
 
 /// <summary>
-/// Calls a schedule's action URL with GET, synchronously, on the calling thread (each schedule has its own).
+/// Calls an action URL with GET, synchronously, on the calling thread.
 /// A 2xx status is success; anything else, a timeout or a connection error is a failure. Never throws for
 /// HTTP problems; throws <see cref="OperationCanceledException"/> only when <c>stopping</c> is cancelled.
 /// Each request carries "Authorization: TOTP &lt;code&gt;", generated just before it is sent.
@@ -16,22 +15,31 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
     public const string AuthorizationScheme = "TOTP";
 
     /// <summary>
-    /// How long connecting (DNS lookup, TCP and TLS) may take, within the schedule's timeout (which validation keeps
+    /// How long connecting (DNS lookup, TCP and TLS) may take, within the call's timeout (which validation keeps
     /// longer). A call that fails here never reached the server, so unlike a timeout it is safe to retry. Set on the
-    /// handler in Startup.
+    /// handler by <see cref="CreatePrimaryHandler"/>.
     /// </summary>
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
-    public InvocationResult Invoke(Schedule schedule, CancellationToken stopping)
+    /// <summary>
+    /// The handler behind the "Rubidium" client. A short connect timeout makes an unreachable server a retried
+    /// failure instead of a timeout, which isn't retried.
+    /// </summary>
+    public static SocketsHttpHandler CreatePrimaryHandler() => new() { ConnectTimeout = ConnectTimeout };
+
+    /// <param name="url">The action URL.</param>
+    /// <param name="timeout">How long the call may take to return its response headers.</param>
+    /// <param name="stopping">Cancelled when the service stops.</param>
+    public InvocationResult Invoke(Uri url, TimeSpan timeout, CancellationToken stopping)
     {
         var started = timeProvider.GetTimestamp();
-        using var timeout = new CancellationTokenSource(schedule.Timeout, timeProvider);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, timeout.Token);
+        using var timeoutSource = new CancellationTokenSource(timeout, timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(stopping, timeoutSource.Token);
 
         try
         {
             var client = httpClientFactory.CreateClient(HttpClientName);
-            using var request = new HttpRequestMessage(HttpMethod.Get, schedule.Url);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
             // A code is valid for one second only, so it is made as late as possible.
             request.Headers.Authorization = new AuthenticationHeaderValue(AuthorizationScheme, totp.Current());
             // Only the status matters, so the body is never read.
@@ -46,10 +54,10 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
         {
             throw;
         }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutSource.IsCancellationRequested)
         {
             return new InvocationResult(false, null, timeProvider.GetElapsedTime(started),
-                $"Timed out after {schedule.Timeout.TotalSeconds:0.#} s", TimedOut: true);
+                $"Timed out after {timeout.TotalSeconds:0.#} s", TimedOut: true);
         }
         catch (OperationCanceledException ex) when (ex.InnerException is TimeoutException)
         {

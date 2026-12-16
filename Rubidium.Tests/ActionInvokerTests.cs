@@ -2,15 +2,14 @@ using System.Net;
 using Microsoft.Extensions.Time.Testing;
 using Rubidium.Authentication;
 using Rubidium.Http;
-using Rubidium.Scheduling;
 using Rubidium.Tests.Support;
 
 namespace Rubidium.Tests;
 
 public class ActionInvokerTests
 {
-    private static readonly Schedule Job = new("job", "* * * * *", Cronos.CronExpression.Parse("* * * * *"),
-        new Uri("http://app.local/run"), TimeZoneInfo.Utc, TimeSpan.FromSeconds(20));
+    private static readonly Uri Url = new("http://app.local/run");
+    private static readonly TimeSpan JobTimeout = TimeSpan.FromSeconds(20);
 
     private readonly FakeTimeProvider _time = new();
 
@@ -24,9 +23,9 @@ public class ActionInvokerTests
         var invoker = Invoker(handler);
         var key = Base32.Decode(TestSeed.Value);
 
-        invoker.Invoke(Job, CancellationToken.None);
+        invoker.Invoke(Url, JobTimeout, CancellationToken.None);
         _time.Advance(TimeSpan.FromSeconds(1));
-        invoker.Invoke(Job, CancellationToken.None);
+        invoker.Invoke(Url, JobTimeout, CancellationToken.None);
 
         var seconds = _time.GetUtcNow().ToUnixTimeSeconds();
         Assert.Collection(handler.Requests,
@@ -45,14 +44,14 @@ public class ActionInvokerTests
     {
         var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK));
 
-        var result = Invoker(handler).Invoke(Job, CancellationToken.None);
+        var result = Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
         Assert.Equal(HttpStatusCode.OK, result.StatusCode);
         Assert.Null(result.Error);
         var request = Assert.Single(handler.Requests);
         Assert.Equal(HttpMethod.Get, request.Method);
-        Assert.Equal(Job.Url, request.RequestUri);
+        Assert.Equal(Url, request.RequestUri);
     }
 
     [Fact]
@@ -64,7 +63,7 @@ public class ActionInvokerTests
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         });
 
-        Assert.Equal(TimeSpan.FromMilliseconds(250), Invoker(handler).Invoke(Job, CancellationToken.None).Duration);
+        Assert.Equal(TimeSpan.FromMilliseconds(250), Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None).Duration);
     }
 
     [Fact]
@@ -72,7 +71,7 @@ public class ActionInvokerTests
     {
         var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.InternalServerError));
 
-        var result = Invoker(handler).Invoke(Job, CancellationToken.None);
+        var result = Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None);
 
         Assert.False(result.IsSuccess);
         Assert.Equal(HttpStatusCode.InternalServerError, result.StatusCode);
@@ -86,7 +85,7 @@ public class ActionInvokerTests
         var handler = new StubHandler((_, _) =>
             throw new TaskCanceledException("The operation was canceled.", new TimeoutException("A connection could not be established within the configured ConnectTimeout.")));
 
-        var result = Invoker(handler).Invoke(Job, CancellationToken.None);
+        var result = Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None);
 
         Assert.False(result.IsSuccess);
         Assert.False(result.TimedOut); // the request was never sent, so it is retried
@@ -96,7 +95,7 @@ public class ActionInvokerTests
     [Fact]
     public void The_client_handler_has_the_connect_timeout()
     {
-        using var handler = Startup.CreatePrimaryHandler();
+        using var handler = ActionInvoker.CreatePrimaryHandler();
         Assert.Equal(ActionInvoker.ConnectTimeout, handler.ConnectTimeout);
     }
 
@@ -105,7 +104,7 @@ public class ActionInvokerTests
     {
         var handler = new StubHandler((_, _) => throw new HttpRequestException("No connection could be made."));
 
-        var result = Invoker(handler).Invoke(Job, CancellationToken.None);
+        var result = Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None);
 
         Assert.False(result.IsSuccess);
         Assert.Null(result.StatusCode);
@@ -124,7 +123,7 @@ public class ActionInvokerTests
             return null!;
         });
 
-        var invocation = Task.Run(() => Invoker(handler).Invoke(Job, CancellationToken.None), TestContext.Current.CancellationToken);
+        var invocation = Task.Run(() => Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None), TestContext.Current.CancellationToken);
         Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         _time.Advance(TimeSpan.FromSeconds(19));
         Assert.False(invocation.IsCompleted); // still waiting just before the schedule's 20-second timeout
@@ -150,7 +149,7 @@ public class ActionInvokerTests
             return null!;
         });
 
-        var invocation = Task.Run(() => Invoker(handler).Invoke(Job, stopping.Token), TestContext.Current.CancellationToken);
+        var invocation = Task.Run(() => Invoker(handler).Invoke(Url, JobTimeout, stopping.Token), TestContext.Current.CancellationToken);
         Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         await stopping.CancelAsync();
 

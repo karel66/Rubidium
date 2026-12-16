@@ -286,6 +286,27 @@ public sealed class ScheduleRunnerTests : IDisposable
     }
 
     [Fact]
+    public void Each_schedule_uses_its_own_timeout()
+    {
+        using var inFlight = new ManualResetEventSlim();
+        _h.Http.Respond = (_, token) =>
+        {
+            inFlight.Set();
+            token.WaitHandle.WaitOne();
+            token.ThrowIfCancellationRequested();
+            return null!;
+        };
+        Start("0 */5 * * * *", timeoutSeconds: 15);
+
+        WaitForFirstRunAtFivePast();
+        Assert.True(inFlight.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        _h.Clock.Advance(TimeSpan.FromSeconds(15));
+        _h.RunnerClock.NextWait();
+
+        Assert.Contains("Timed out after 15 s", Assert.Single(Logs(LogLevel.Error)).Message);
+    }
+
+    [Fact]
     public void An_unexpected_error_is_retried_too()
     {
         var calls = 0;
