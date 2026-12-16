@@ -97,26 +97,17 @@ internal sealed class ListLogger : ILogger, ILoggerProvider
     public void Dispose() { }
 }
 
-internal sealed class RecordingServiceFailure : IServiceFailure
+/// <summary>Records what a <see cref="SchedulerService"/> reports through its onFailure callback.</summary>
+internal sealed class FailureRecorder
 {
-    private int _exitCode;
+    public ConcurrentQueue<Exception> Errors { get; } = new();
 
-    public ManualResetEventSlim Stopped { get; } = new();
+    public ManualResetEventSlim Reported { get; } = new();
 
-    public int ExitCode => Volatile.Read(ref _exitCode);
-
-    public bool StopRequested => Stopped.IsSet;
-
-    public void SetExitCode(int exitCode)
+    public void Report(Exception error)
     {
-        if (exitCode != ExitCodes.Success)
-            Interlocked.CompareExchange(ref _exitCode, exitCode, ExitCodes.Success);
-    }
-
-    public void StopService(int exitCode)
-    {
-        SetExitCode(exitCode);
-        Stopped.Set();
+        Errors.Enqueue(error);
+        Reported.Set();
     }
 }
 
@@ -131,7 +122,7 @@ internal sealed class StubHostEnvironment(string environmentName = "Production",
 /// <summary>A clock, an HTTP stub and a logger wired together for runner and service tests.</summary>
 internal sealed class Harness
 {
-    public RecordingServiceFailure Failure { get; } = new();
+    public FailureRecorder Failures { get; } = new();
 
     public static readonly DateTimeOffset Start = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
 

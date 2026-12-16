@@ -29,7 +29,7 @@ public class SchedulerServiceTests
 
         var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a"), Harness.Schedule("*/10 * * * * *", "b")], DisabledCount: 1);
         using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
-        using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, h.Failure, loggers, NullLogger<SchedulerService>.Instance);
+        using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, loggers, NullLogger<SchedulerService>.Instance, h.Failures.Report);
 
         await service.StartAsync(ct);
 
@@ -60,7 +60,7 @@ public class SchedulerServiceTests
         var h = new Harness();
         var schedules = new ScheduleSet([], DisabledCount: 1);
         using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
-        using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, h.Failure, loggers, loggers.CreateLogger<SchedulerService>());
+        using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, loggers, loggers.CreateLogger<SchedulerService>(), h.Failures.Report);
         var ct = TestContext.Current.CancellationToken;
 
         await service.StartAsync(ct);
@@ -74,18 +74,18 @@ public class SchedulerServiceTests
     }
 
     [Fact]
-    public async Task An_unexpected_error_in_a_runner_stops_the_service_with_an_error_code()
+    public async Task An_unexpected_error_in_a_runner_is_reported_through_onFailure()
     {
         var h = new Harness();
         var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a")], DisabledCount: 0);
         using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
-        using var service = new SchedulerService(schedules, h.Invoker, new BrokenClock(), h.Failure, loggers, NullLogger<SchedulerService>.Instance);
+        using var service = new SchedulerService(schedules, h.Invoker, new BrokenClock(), loggers, NullLogger<SchedulerService>.Instance, h.Failures.Report);
         var ct = TestContext.Current.CancellationToken;
 
         await service.StartAsync(ct);
 
-        Assert.True(h.Failure.Stopped.Wait(TimeSpan.FromSeconds(5), ct), "The service was not stopped.");
-        Assert.Equal(Hosting.ExitCodes.Error, h.Failure.ExitCode);
+        Assert.True(h.Failures.Reported.Wait(TimeSpan.FromSeconds(5), ct), "No failure was reported.");
+        Assert.Equal(BrokenClock.Message, Assert.Single(h.Failures.Errors).Message);
         await service.StopAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
         Assert.False(Assert.Single(service.Runners).IsRunning);
     }
@@ -98,7 +98,7 @@ public class SchedulerServiceTests
         var stuck = new StuckInvoker(expectedCalls: 2);
         var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a"), Harness.Schedule("*/10 * * * * *", "b")], DisabledCount: 0);
         using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
-        using var service = new SchedulerService(schedules, stuck, h.RunnerClock, h.Failure, loggers, loggers.CreateLogger<SchedulerService>());
+        using var service = new SchedulerService(schedules, stuck, h.RunnerClock, loggers, loggers.CreateLogger<SchedulerService>(), h.Failures.Report);
 
         await service.StartAsync(ct);
         Assert.Equal(TimeSpan.FromSeconds(10), h.RunnerClock.NextWait());

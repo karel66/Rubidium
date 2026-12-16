@@ -280,4 +280,27 @@ public sealed class EndToEndTests : IDisposable
         Assert.Contains("Rubidium did not start because of an error.", log);
         Assert.Contains("late failure", log);
     }
+
+    [Fact]
+    public async Task A_runner_failure_stops_the_host_with_exit_code_1064()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = Program.CreateHostBuilder(["--contentRoot", AppFolder, "--environment", Environments.Production], baseDirectory: _root)
+            .ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Rubidium:Seed"] = TestSeed.Value,
+                ["Rubidium:Schedules:0:Name"] = "a",
+                ["Rubidium:Schedules:0:Cron"] = "* * * * * *",
+                ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:9/",
+            }))
+            .ConfigureServices(services => services.AddSingleton<TimeProvider>(new BrokenClock()))
+            .Build();
+        var stopping = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+
+        await host.StartAsync(ct);
+        await Task.Delay(Timeout.Infinite, stopping).ContinueWith(_ => { }, TaskScheduler.Default).WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(ExitCodes.Error, host.Services.GetRequiredService<IServiceFailure>().ExitCode);
+        await host.StopAsync(ct);
+    }
 }

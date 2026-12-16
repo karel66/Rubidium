@@ -89,6 +89,9 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         services.AddSingleton<IServiceFailure>(sp => sp.GetRequiredService<ServiceFailure>());
 
         // One runner per enabled schedule; see ScheduleRunner.
-        services.AddHostedService<SchedulerService>();
+        // The scheduler only reports failures; here they become a stop with exit code 1064. (Called while stopping,
+        // StopApplication does nothing more, so a stop error only records the code.)
+        services.AddHostedService(sp => ActivatorUtilities.CreateInstance<SchedulerService>(sp,
+            (Action<Exception>)(_ => sp.GetRequiredService<IServiceFailure>().StopService(ExitCodes.Error))));
     }
 }
