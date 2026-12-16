@@ -8,6 +8,7 @@ using Microsoft.Extensions.Time.Testing;
 using Rubidium.Authentication;
 using Rubidium.Hosting;
 using Rubidium.Http;
+using Rubidium.Options;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Tests.Support;

@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Rubidium.Options;
 using Rubidium.Scheduling;
 using Rubidium.Tests.Support;
 
@@ -12,18 +11,9 @@ public class SchedulerServiceTests
     public async Task Starts_a_thread_per_enabled_schedule_and_stops_them_all()
     {
         var h = new Harness();
-        var options = Microsoft.Extensions.Options.Options.Create(new RubidiumOptions
-        {
-            DefaultTimeZone = "UTC",
-            Schedules =
-            [
-                new() { Name = "a", Cron = "*/10 * * * * *", Url = "http://app.local/a" },
-                new() { Name = "b", Cron = "*/10 * * * * *", Url = "http://app.local/b" },
-                new() { Name = "off", Enabled = false },
-            ],
-        });
+        var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a"), Harness.Schedule("*/10 * * * * *", "b")], DisabledCount: 1);
         using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
-        using var service = new SchedulerService(options, h.Invoker, h.RunnerClock, h.Failure, loggers, NullLogger<SchedulerService>.Instance);
+        using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, h.Failure, loggers, NullLogger<SchedulerService>.Instance);
         var ct = TestContext.Current.CancellationToken;
 
         await service.StartAsync(ct);
@@ -47,12 +37,9 @@ public class SchedulerServiceTests
     public async Task Runs_idle_with_a_warning_when_no_schedule_is_enabled()
     {
         var h = new Harness();
-        var options = Microsoft.Extensions.Options.Options.Create(new RubidiumOptions
-        {
-            Schedules = [new() { Name = "off", Enabled = false }],
-        });
+        var schedules = new ScheduleSet([], DisabledCount: 1);
         using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
-        using var service = new SchedulerService(options, h.Invoker, h.RunnerClock, h.Failure, loggers, loggers.CreateLogger<SchedulerService>());
+        using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, h.Failure, loggers, loggers.CreateLogger<SchedulerService>());
         var ct = TestContext.Current.CancellationToken;
 
         await service.StartAsync(ct);
@@ -69,14 +56,10 @@ public class SchedulerServiceTests
     public async Task An_unexpected_error_in_a_runner_thread_stops_the_service_with_an_error_code()
     {
         var h = new Harness();
-        var options = Microsoft.Extensions.Options.Options.Create(new RubidiumOptions
-        {
-            DefaultTimeZone = "UTC",
-            Schedules = [new() { Name = "a", Cron = "*/10 * * * * *", Url = "http://app.local/a" }],
-        });
+        var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a")], DisabledCount: 0);
         // Fails outside the guarded run: the first log line of the thread throws.
         using var loggers = LoggerFactory.Create(b => b.AddProvider(new ThrowingLogger("Started:")));
-        using var service = new SchedulerService(options, h.Invoker, h.RunnerClock, h.Failure, loggers, NullLogger<SchedulerService>.Instance);
+        using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, h.Failure, loggers, NullLogger<SchedulerService>.Instance);
         var ct = TestContext.Current.CancellationToken;
 
         await service.StartAsync(ct);

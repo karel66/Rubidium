@@ -66,6 +66,8 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
             .Bind(Configuration.GetSection(RubidiumOptions.SectionName))
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<RubidiumOptions>, RubidiumOptionsValidator>();
+        // Reading Value runs the validation first, so only valid schedules get here.
+        services.AddSingleton(sp => ScheduleParser.ParseAll(sp.GetRequiredService<IOptions<RubidiumOptions>>().Value).Schedules);
 
         services.AddSingleton(TimeProvider.System);
 

@@ -1,7 +1,5 @@
-using Microsoft.Extensions.Options;
 using Rubidium.Hosting;
 using Rubidium.Http;
-using Rubidium.Options;
 
 namespace Rubidium.Scheduling;
 
@@ -10,7 +8,7 @@ namespace Rubidium.Scheduling;
 /// thread fails unexpectedly, the whole service stops with <see cref="ExitCodes.Error"/>.
 /// </summary>
 public sealed class SchedulerService(
-    IOptions<RubidiumOptions> options,
+    ScheduleSet schedules,
     ActionInvoker invoker,
     TimeProvider timeProvider,
     ServiceFailure failure,
@@ -24,10 +22,9 @@ public sealed class SchedulerService(
 
     public Task StartAsync(CancellationToken cancellationToken)
     {
-        var schedules = ScheduleParser.ParseEnabled(options.Value);
         var runnerLogger = loggerFactory.CreateLogger<ScheduleRunner>();
 
-        foreach (var schedule in schedules)
+        foreach (var schedule in schedules.Enabled)
         {
             var runner = new ScheduleRunner(schedule, invoker, timeProvider, runnerLogger,
                 onFatal: _ => failure.StopService(ExitCodes.Error));
@@ -36,8 +33,8 @@ public sealed class SchedulerService(
         }
 
         logger.LogInformation("Rubidium started {Count} schedule(s); {Disabled} disabled.",
-            schedules.Count, options.Value.Schedules.Count - schedules.Count);
-        if (schedules.Count == 0)
+            schedules.Enabled.Count, schedules.DisabledCount);
+        if (schedules.Enabled.Count == 0)
             logger.LogWarning("No schedule is enabled, so Rubidium will not call any URL. Add or enable a schedule in Rubidium:Schedules and restart the service.");
         return Task.CompletedTask;
     }

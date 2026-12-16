@@ -102,17 +102,42 @@ public class ScheduleParserTests
     }
 
     [Fact]
-    public void ParseEnabled_skips_disabled_schedules()
+    public void ParseAll_returns_enabled_schedules_and_counts_disabled()
     {
         var options = new RubidiumOptions
         {
             Schedules =
             [
-                new() { Name = "on", Cron = "* * * * *", Url = "http://localhost/" },
+                new() { Name = "a", Cron = "* * * * *", Url = "http://localhost/a" },
                 new() { Name = "off", Enabled = false },
+                new() { Name = "b", Cron = "* * * * *", Url = "http://localhost/b" },
             ],
         };
 
-        Assert.Equal("on", Assert.Single(ScheduleParser.ParseEnabled(options)).Name);
+        var result = ScheduleParser.ParseAll(options);
+
+        Assert.Equal(["a", "b"], result.Schedules.Enabled.Select(s => s.Name));
+        Assert.Equal(1, result.Schedules.DisabledCount);
+        Assert.Empty(result.Errors);
+    }
+
+    [Fact]
+    public void ParseAll_reports_errors_in_configuration_order()
+    {
+        var options = new RubidiumOptions
+        {
+            Schedules =
+            [
+                new() { Cron = "* * * * *", Url = "http://localhost/" },
+                new() { Name = "x", Cron = "bad", Url = "http://localhost/x" },
+                new() { Name = "y", Enabled = false },
+                new() { Name = "X", Cron = "* * * * *", Url = "http://a/" },
+            ],
+        };
+        Assert.False(ScheduleParser.TryParseCron("bad", out _, out var cronError));
+
+        Assert.Equal(
+            ["Rubidium:Schedules:0: Name is required.", $"Schedule 'x': {cronError}", "Schedule name 'x' is used more than once."],
+            ScheduleParser.ParseAll(options).Errors);
     }
 }

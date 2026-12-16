@@ -1,8 +1,12 @@
 using System.Diagnostics.CodeAnalysis;
 using Cronos;
-using Rubidium.Options;
+using Rubidium.Scheduling;
 
-namespace Rubidium.Scheduling;
+namespace Rubidium.Options;
+
+/// <param name="Schedules">The enabled schedules that parsed; meaningful only when <paramref name="Errors"/> is empty.</param>
+/// <param name="Errors">Every problem in the schedules, in configuration order, ready for the startup error list.</param>
+public sealed record ScheduleParseResult(ScheduleSet Schedules, IReadOnlyList<string> Errors);
 
 public static class ScheduleParser
 {
@@ -89,12 +93,39 @@ public static class ScheduleParser
         $"must be between {RubidiumOptions.MinTimeoutSeconds} and {RubidiumOptions.MaxTimeoutSeconds} seconds "
         + $"(more than the {Http.ActionInvoker.ConnectTimeout.TotalSeconds:0}-second connect timeout).";
 
-    /// <summary>Parses all enabled schedules. Configuration is validated at startup, so errors here are a bug.</summary>
-    public static IReadOnlyList<Schedule> ParseEnabled(RubidiumOptions options) =>
-        options.Schedules
-            .Where(s => s.Enabled)
-            .Select(s => TryParse(s, options, out var schedule, out var errors)
-                ? schedule
-                : throw new InvalidOperationException($"Schedule '{s.Name}' is invalid: {string.Join(" ", errors)}"))
-            .ToList();
+    /// <summary>
+    /// Parses every schedule once, for both validation and running: the enabled ones that are valid, plus every
+    /// error (a missing name, an invalid enabled schedule, a name used twice). A disabled schedule only needs a name.
+    /// No schedules, or none enabled, is allowed: the service then runs idle (SchedulerService logs a warning).
+    /// </summary>
+    public static ScheduleParseResult ParseAll(RubidiumOptions options)
+    {
+        var enabled = new List<Schedule>();
+        var errors = new List<string>();
+        for (var i = 0; i < options.Schedules.Count; i++)
+        {
+            var scheduleOptions = options.Schedules[i];
+            if (string.IsNullOrWhiteSpace(scheduleOptions.Name))
+            {
+                errors.Add($"Rubidium:Schedules:{i}: Name is required.");
+                continue;
+            }
+            if (!scheduleOptions.Enabled)
+                continue;
+            if (TryParse(scheduleOptions, options, out var schedule, out var scheduleErrors))
+                enabled.Add(schedule);
+            else
+                errors.AddRange(scheduleErrors.Select(e => $"Schedule '{scheduleOptions.Name}': {e}"));
+        }
+
+        var duplicates = options.Schedules
+            .Where(s => !string.IsNullOrWhiteSpace(s.Name))
+            .GroupBy(s => s.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key);
+        errors.AddRange(duplicates.Select(d => $"Schedule name '{d}' is used more than once."));
+
+        var disabled = options.Schedules.Count(s => !s.Enabled);
+        return new ScheduleParseResult(new ScheduleSet(enabled, disabled), errors);
+    }
 }

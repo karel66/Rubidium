@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Options;
 using Rubidium.Authentication;
-using Rubidium.Scheduling;
 
 namespace Rubidium.Options;
 
@@ -22,25 +21,7 @@ public sealed class RubidiumOptionsValidator : IValidateOptions<RubidiumOptions>
         if (!ScheduleParser.IsValidTimeout(options.DefaultTimeoutSeconds))
             errors.Add($"Rubidium:DefaultTimeoutSeconds {options.DefaultTimeoutSeconds} {ScheduleParser.TimeoutRule}");
 
-        // No schedules, or none enabled, is allowed: the service then runs idle (SchedulerService logs a warning).
-        for (var i = 0; i < options.Schedules.Count; i++)
-        {
-            var schedule = options.Schedules[i];
-            if (string.IsNullOrWhiteSpace(schedule.Name))
-            {
-                errors.Add($"Rubidium:Schedules:{i}: Name is required.");
-                continue;
-            }
-            if (schedule.Enabled && !ScheduleParser.TryParse(schedule, options, out _, out var scheduleErrors))
-                errors.AddRange(scheduleErrors.Select(e => $"Schedule '{schedule.Name}': {e}"));
-        }
-
-        var duplicates = options.Schedules
-            .Where(s => !string.IsNullOrWhiteSpace(s.Name))
-            .GroupBy(s => s.Name.Trim(), StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Count() > 1)
-            .Select(g => g.Key);
-        errors.AddRange(duplicates.Select(d => $"Schedule name '{d}' is used more than once."));
+        errors.AddRange(ScheduleParser.ParseAll(options).Errors);
 
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }

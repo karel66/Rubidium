@@ -176,13 +176,24 @@ public sealed class EndToEndTests : IDisposable
             using (logger)
             {
                 Program.LogConfigurationNotes(host, logger);
-                var schedules = ScheduleParser.ParseEnabled(host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value);
+                var schedules = host.Services.GetRequiredService<ScheduleSet>().Enabled;
 
                 Assert.Equal([TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(45)], schedules.Select(s => s.Timeout));
             }
         }
 
         Assert.Contains("[INF] Server settings read from ", ReadLog());
+    }
+
+    [Fact]
+    public void ScheduleSet_cannot_be_resolved_from_invalid_configuration()
+    {
+        var (host, logger) = BuildHost(new() { ["Rubidium:Seed"] = "too-short" });
+        using (logger)
+        using (host)
+        {
+            Assert.Throws<OptionsValidationException>(() => host.Services.GetRequiredService<ScheduleSet>());
+        }
     }
 
     [Fact]
