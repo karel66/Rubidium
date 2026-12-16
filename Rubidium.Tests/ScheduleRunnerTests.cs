@@ -51,7 +51,7 @@ public sealed class ScheduleRunnerTests : IDisposable
         _h.RunnerClock.NextWait(); // result is logged before the next wait starts
 
         var info = Logs(LogLevel.Information).Select(e => e.Message).ToList();
-        Assert.Contains("[job] Started: */10 * * * * * -> GET http://app.local/job, time zone UTC; next run 2026-12-08 12:00:10 +00:00", info);
+        Assert.Contains("[job] Started: */10 * * * * * -> GET http://app.local/job, time zone UTC, timeout 30 s; next run 2026-12-08 12:00:10 +00:00", info);
         Assert.Contains("[job] GET http://app.local/job -> 200 in 0 ms; next run 2026-12-08 12:00:20 +00:00", info);
     }
 

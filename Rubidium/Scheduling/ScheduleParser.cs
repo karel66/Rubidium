@@ -71,7 +71,7 @@ public static class ScheduleParser
 
         // An invalid default is reported once, as Rubidium:DefaultTimeoutSeconds, not again for every schedule.
         if (options.TimeoutSeconds is { } timeoutSeconds && !IsValidTimeout(timeoutSeconds))
-            errors.Add($"TimeoutSeconds {TimeoutRule}");
+            errors.Add($"TimeoutSeconds {timeoutSeconds} {TimeoutRule}");
 
         if (errors.Count > 0)
             return false;
@@ -82,7 +82,7 @@ public static class ScheduleParser
     }
 
     public static bool IsValidTimeout(int seconds) =>
-        seconds is >= RubidiumOptions.MinTimeoutSeconds and <= RubidiumOptions.MaxTimeoutSeconds;
+        seconds >= RubidiumOptions.MinTimeoutSeconds && seconds <= RubidiumOptions.MaxTimeoutSeconds;
 
     /// <summary>Error text for a timeout outside the allowed range, after the setting's name.</summary>
     public static string TimeoutRule =>

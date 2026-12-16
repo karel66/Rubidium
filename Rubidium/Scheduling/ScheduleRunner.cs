@@ -76,8 +76,8 @@ public sealed class ScheduleRunner(
     private void Run(CancellationToken stopping)
     {
         var next = schedule.GetNextOccurrence(timeProvider.GetUtcNow());
-        logger.LogInformation("[{Schedule}] Started: {Cron} -> GET {Url}, time zone {TimeZone}; next run {Next}",
-            schedule.Name, schedule.CronText, schedule.LogUrl, schedule.TimeZone.Id, Format(next));
+        logger.LogInformation("[{Schedule}] Started: {Cron} -> GET {Url}, time zone {TimeZone}, timeout {Timeout} s; next run {Next}",
+            schedule.Name, schedule.CronText, schedule.LogUrl, schedule.TimeZone.Id, schedule.Timeout.TotalSeconds, Format(next));
 
         while (next is not null && WaitUntil(next.Value, stopping))
         {

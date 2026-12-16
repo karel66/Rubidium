@@ -14,10 +14,10 @@ public sealed class RubidiumOptions
     public int DefaultTimeoutSeconds { get; set; } = 30;
 
     /// <summary>
-    /// Must exceed the 10-second connect timeout: otherwise a slow connect would end as a timeout, which isn't
-    /// retried, instead of as a connection error, which is.
+    /// One second more than <see cref="Http.ActionInvoker.ConnectTimeout"/>: otherwise a slow connect would end as a
+    /// timeout, which isn't retried, instead of as a connection error, which is.
     /// </summary>
-    public const int MinTimeoutSeconds = 11;
+    public static readonly int MinTimeoutSeconds = (int)Math.Ceiling(Http.ActionInvoker.ConnectTimeout.TotalSeconds) + 1;
 
     public const int MaxTimeoutSeconds = 3600;
 

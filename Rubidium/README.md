@@ -49,7 +49,7 @@ All settings, as they could appear in either file:
       { "Name": "nightly-sync", "Cron": "0 2 * * *", "Url": "https://app.local/jobs/sync",
         "TimeoutSeconds": 120 },
       { "Name": "heartbeat", "Cron": "*/30 * * * * *", "Url": "http://localhost:5000/ping",
-        "TimeZone": "UTC" },
+        "TimeZone": "UTC", "TimeoutSeconds": 15 },
       { "Name": "old-report", "Enabled": false }
     ]
   }
@@ -82,7 +82,15 @@ A call fails if the response headers haven't arrived within the schedule's timeo
 `DefaultTimeoutSeconds` (**30 seconds** unless set) when the schedule has none. It must be from 11 to 3600
 seconds, longer than the connect limit: connecting to the server (DNS lookup, TCP and TLS) must succeed within
 the first **10 seconds**, or the call fails with `Could not connect within 10 s`. That way a slow connect is
-always reported as a connection error, which is retried, and never as a timeout, which isn't.
+always reported as a connection error, which is retried, and never as a timeout, which isn't. Keep the timeout
+well below the schedule's interval too: a call that runs past the next occurrence makes that run be skipped.
+
+> **Upgrading from an older version?** Earlier versions accepted any timeout of 1 second or more. A
+> `DefaultTimeoutSeconds` or `TimeoutSeconds` of 10 or less now stops the service from starting (exit code 13,
+> with the setting and its value in the error). Raise such values to at least 11 in the settings files before
+> installing the new release.
+
+The `Started:` line logged for each schedule shows the timeout it uses.
 
 A failed call (non-`2xx` status, connection error, unexpected error) is retried **every minute**, counted from
 when the failed attempt ended, until one succeeds. A retry is only made if it can finish, even by timing out,

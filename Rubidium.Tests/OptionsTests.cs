@@ -101,10 +101,17 @@ public class OptionsTests
 
         Assert.Equal(
             [
-                "Rubidium:DefaultTimeoutSeconds must be between 11 and 3600 seconds (more than the 10-second connect timeout).",
-                "Schedule 'ping': TimeoutSeconds must be between 11 and 3600 seconds (more than the 10-second connect timeout).",
+                $"Rubidium:DefaultTimeoutSeconds {seconds} must be between 11 and 3600 seconds (more than the 10-second connect timeout).",
+                $"Schedule 'ping': TimeoutSeconds {seconds} must be between 11 and 3600 seconds (more than the 10-second connect timeout).",
             ],
             Errors(Bind(values)));
+    }
+
+    [Fact]
+    public void The_minimum_timeout_is_longer_than_the_connect_timeout()
+    {
+        Assert.True(TimeSpan.FromSeconds(RubidiumOptions.MinTimeoutSeconds) > Http.ActionInvoker.ConnectTimeout);
+        Assert.Equal(11, RubidiumOptions.MinTimeoutSeconds);
     }
 
     [Theory]

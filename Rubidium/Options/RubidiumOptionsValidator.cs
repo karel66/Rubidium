@@ -20,7 +20,7 @@ public sealed class RubidiumOptionsValidator : IValidateOptions<RubidiumOptions>
         if (!ScheduleParser.TryParseTimeZone(options.DefaultTimeZone, out _))
             errors.Add($"Rubidium:DefaultTimeZone '{options.DefaultTimeZone}' is not a known time zone.");
         if (!ScheduleParser.IsValidTimeout(options.DefaultTimeoutSeconds))
-            errors.Add($"Rubidium:DefaultTimeoutSeconds {ScheduleParser.TimeoutRule}");
+            errors.Add($"Rubidium:DefaultTimeoutSeconds {options.DefaultTimeoutSeconds} {ScheduleParser.TimeoutRule}");
 
         // No schedules, or none enabled, is allowed: the service then runs idle (SchedulerService logs a warning).
         for (var i = 0; i < options.Schedules.Count; i++)
