@@ -30,7 +30,7 @@ public static class FileLogging
     {
         var errors = options.Validate();
         if (errors.Count > 0)
-            throw new OptionsValidationException(FileLoggingOptions.SectionPath, typeof(FileLoggingOptions), errors);
+            throw new OptionsValidationException(FileLoggingOptions.SectionPath, typeof(FileLoggingOptions), [string.Join(" ", errors)]);
 
         var directory = ResolveDirectory(options, baseDirectory);
         EnsureWritable(directory);

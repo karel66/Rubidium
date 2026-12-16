@@ -79,14 +79,20 @@ public sealed class SchedulerService(
         }
         else
         {
-            logger.LogCritical(error, "Rubidium stopped because of an error while stopping the schedules.");
+            // Report first, so the exit code is recorded even if the log is unavailable; StopAsync must not throw.
             try
             {
                 onFailure(error);
             }
             catch (Exception)
             {
-                // Reporting failed too; StopAsync still must not throw.
+            }
+            try
+            {
+                logger.LogCritical(error, "Rubidium stopped because of an error while stopping the schedules.");
+            }
+            catch (Exception)
+            {
             }
         }
     }

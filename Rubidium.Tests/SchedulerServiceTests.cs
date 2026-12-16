@@ -116,6 +116,56 @@ public class SchedulerServiceTests
         Assert.Contains(h.Log.Entries, e => e.Level == LogLevel.Warning && e.Message == "[b] Schedule did not stop before the shutdown timeout.");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_error_while_stopping_is_reported_through_onFailure_even_if_logging_it_fails(bool loggingFails)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var h = new Harness();
+        var invoker = new BreaksOnStopInvoker();
+        var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a")], DisabledCount: 0);
+        using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
+        ILogger<SchedulerService> logger = loggingFails ? new CriticalThrowingLogger() : loggers.CreateLogger<SchedulerService>();
+        using var service = new SchedulerService(schedules, invoker, h.RunnerClock, loggers, logger, h.Failures.Report);
+
+        await service.StartAsync(ct);
+        Assert.Equal(TimeSpan.FromSeconds(10), h.RunnerClock.NextWait());
+        h.Clock.Advance(TimeSpan.FromSeconds(10));
+        await invoker.Entered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        await service.StopAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct); // must not throw
+
+        var error = Assert.Single(h.Failures.Errors);
+        Assert.Contains(BreaksOnStopInvoker.Message, error.ToString());
+    }
+
+    private sealed class BreaksOnStopInvoker : IActionInvoker
+    {
+        public const string Message = "Stopping broke.";
+
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<InvocationResult> InvokeAsync(Uri url, TimeSpan timeout, CancellationToken stopping)
+        {
+            stopping.Register(() => throw new InvalidOperationException(Message));
+            Entered.TrySetResult();
+            await Task.Delay(System.Threading.Timeout.Infinite, stopping);
+            throw new UnreachableException();
+        }
+    }
+
+    private sealed class CriticalThrowingLogger : ILogger<SchedulerService>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel == LogLevel.Critical)
+                throw new IOException("The log is unavailable.");
+        }
+    }
+
     private sealed class StuckInvoker(int expectedCalls) : IActionInvoker
     {
         private int _entered;

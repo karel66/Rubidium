@@ -148,6 +148,15 @@ public sealed class FileLoggingTests : IDisposable
     }
 
     [Fact]
+    public void Several_invalid_settings_are_reported_in_one_sentence_list()
+    {
+        var ex = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() =>
+            FileLogging.CreateLogger(new FileLoggingOptions { Directory = " ", RetainedFileCount = 0 }, _root, writeToConsole: false));
+
+        Assert.Equal("Rubidium:Logging:Directory is required. Rubidium:Logging:RetainedFileCount must be at least 1.", ex.Message);
+    }
+
+    [Fact]
     public void Unwritable_folder_throws_a_clear_error()
     {
         // A file where the folder should be makes the folder impossible to create.
