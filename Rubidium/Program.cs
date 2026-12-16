@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Configuration.Json;
-using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
 using Rubidium.Hosting;
 
@@ -33,7 +31,7 @@ public static class Program
             else
             {
                 // appsettings.json is malformed, the log settings are wrong or the log folder can't be written.
-                ReportWithoutLogFile(ex);
+                ServiceExit.ReportWithoutLogFile(ex);
             }
             return ServiceExit.WithoutHost(ExitCodes.For(ex));
         }
@@ -52,7 +50,7 @@ public static class Program
         using (logger) // disposing flushes the last lines to the file
         using (host)
         {
-            LogConfigurationNotes(host, logger);
+            ServerSettings.LogWhereFrom(host, logger);
 
             try
             {
@@ -85,23 +83,6 @@ public static class Program
         }
     }
 
-    /// <summary>Logs where the settings came from.</summary>
-    public static void LogConfigurationNotes(IHost host, Serilog.ILogger logger)
-    {
-        var serverSettings = ServerSettingsPath(host.Services.GetRequiredService<IHostEnvironment>().ContentRootPath);
-        if (File.Exists(serverSettings))
-            logger.Information("Server settings read from {Path}.", serverSettings);
-        else
-            logger.Information("No server settings file at {Path}; using appsettings.json only.", serverSettings);
-    }
-
-    /// <summary>
-    /// The server's own settings file, outside the published folder so a new release doesn't overwrite it:
-    /// <c>..\config\appsettings.json</c> from the content root (the folder of Rubidium.exe when run as a service).
-    /// </summary>
-    public static string ServerSettingsPath(string contentRoot) =>
-        Path.GetFullPath(Path.Combine(contentRoot, "..", "config", "appsettings.json"));
-
     /// <summary>
     /// Creates the host: default configuration (appsettings.json, the optional server settings file, environment
     /// variables, command line), Windows service support, and the services from <see cref="Startup"/>.
@@ -113,41 +94,11 @@ public static class Program
         Host.CreateDefaultBuilder(args)
             .UseWindowsService(options => options.ServiceName = ServiceName)
             .ConfigureAppConfiguration((context, config) =>
-                AddServerSettings(config, ServerSettingsPath(context.HostingEnvironment.ContentRootPath)))
+                ServerSettings.AddTo(config, ServerSettings.PathFor(context.HostingEnvironment.ContentRootPath)))
             .ConfigureServices((context, services) =>
             {
                 var startup = new Startup(context.Configuration, context.HostingEnvironment, baseDirectory ?? AppContext.BaseDirectory);
                 startupCreated?.Invoke(startup);
                 startup.ConfigureServices(services);
             });
-
-    /// <summary>
-    /// Adds the optional server settings file right after the shipped appsettings(.Environment).json, so it
-    /// overrides them while environment variables and the command line still override it.
-    /// </summary>
-    private static void AddServerSettings(IConfigurationBuilder config, string path)
-    {
-        var source = new JsonConfigurationSource { Path = path, Optional = true, ReloadOnChange = false };
-        source.ResolveFileProvider(); // an absolute path needs its own file provider
-        var index = config.Sources.Count;
-        for (var i = config.Sources.Count - 1; i >= 0; i--)
-        {
-            if (config.Sources[i] is JsonConfigurationSource { Path: { } p } && p.StartsWith("appsettings", StringComparison.OrdinalIgnoreCase))
-            {
-                index = i + 1;
-                break;
-            }
-        }
-        config.Sources.Insert(index, source);
-    }
-
-    /// <summary>There is no log file yet, so report to the console, or as a service to the Application event log.</summary>
-    private static void ReportWithoutLogFile(Exception ex)
-    {
-        var detail = ex.InnerException is { } inner && !ex.Message.Contains(inner.Message) ? " " + inner.Message : "";
-        var message = $"Rubidium did not start: {ex.Message}{detail}";
-        Console.Error.WriteLine(message);
-        if (WindowsServiceHelpers.IsWindowsService())
-            ServiceExit.WriteToEventLog(message + System.Environment.NewLine + System.Environment.NewLine + ex);
-    }
 }

@@ -79,6 +79,16 @@ public static class ServiceExit
         return StopHost(host, exitCode);
     }
 
+    /// <summary>There is no log file yet, so report to the console, or as a service to the Application event log.</summary>
+    public static void ReportWithoutLogFile(Exception ex)
+    {
+        var detail = ex.InnerException is { } inner && !ex.Message.Contains(inner.Message) ? " " + inner.Message : "";
+        var message = $"Rubidium did not start: {ex.Message}{detail}";
+        Console.Error.WriteLine(message);
+        if (WindowsServiceHelpers.IsWindowsService())
+            WriteToEventLog(message + System.Environment.NewLine + System.Environment.NewLine + ex);
+    }
+
     /// <summary>
     /// Writes to the Application event log, for errors that happen before there is a log file. Uses the
     /// ".NET Runtime" source, which exists on every machine with .NET, because registering a source of our own

@@ -3,6 +3,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Rubidium.Authentication;
+using Rubidium.Hosting;
 using Rubidium.Http;
 using Rubidium.Options;
 using Rubidium.Scheduling;
@@ -145,7 +146,7 @@ public sealed class EndToEndTests : IDisposable
               "Schedules": [ { "Name": "server-job", "Cron": "0 2 * * *", "Url": "http://127.0.0.1:5000/job" } ] } }
             """);
 
-        Assert.Equal(Path.Combine(_root, "config", "appsettings.json"), Program.ServerSettingsPath(AppFolder));
+        Assert.Equal(Path.Combine(_root, "config", "appsettings.json"), ServerSettings.PathFor(AppFolder));
         var (host, logger) = BuildHost([], ["--Rubidium:DefaultTimeZone=FLE Standard Time"]);
         using (logger)
         using (host)
@@ -175,7 +176,7 @@ public sealed class EndToEndTests : IDisposable
         {
             using (logger)
             {
-                Program.LogConfigurationNotes(host, logger);
+                ServerSettings.LogWhereFrom(host, logger);
                 var schedules = host.Services.GetRequiredService<ScheduleSet>().Enabled;
 
                 Assert.Equal([TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(45)], schedules.Select(s => s.Timeout));
