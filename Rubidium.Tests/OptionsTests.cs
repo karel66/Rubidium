@@ -73,17 +73,50 @@ public class OptionsTests
     }
 
     [Fact]
-    public void Removed_timeout_settings_are_found_so_they_can_be_reported()
+    public void Timeouts_default_to_30_seconds_and_bind()
+    {
+        var unset = Bind(OneSchedule());
+        Assert.Equal(30, unset.DefaultTimeoutSeconds);
+        Assert.Null(unset.Schedules[0].TimeoutSeconds);
+
+        var values = OneSchedule();
+        values["Rubidium:DefaultTimeoutSeconds"] = "45";
+        values["Rubidium:Schedules:0:TimeoutSeconds"] = "300";
+        var options = Bind(values);
+
+        Assert.Equal(45, options.DefaultTimeoutSeconds);
+        Assert.Equal(300, options.Schedules[0].TimeoutSeconds);
+        Assert.Empty(Errors(options));
+    }
+
+    [Theory]
+    [InlineData("10")]
+    [InlineData("0")]
+    [InlineData("3601")]
+    public void Timeouts_outside_11_to_3600_seconds_fail(string seconds)
     {
         var values = OneSchedule();
-        values["Rubidium:DefaultTimeoutSeconds"] = "100";
-        values["Rubidium:Schedules:1:Name"] = "slow";
-        values["Rubidium:Schedules:1:TimeoutSeconds"] = "300";
-        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        values["Rubidium:DefaultTimeoutSeconds"] = seconds;
+        values["Rubidium:Schedules:0:TimeoutSeconds"] = seconds;
 
-        Assert.Equal(["Rubidium:DefaultTimeoutSeconds", "Rubidium:Schedules:1:TimeoutSeconds"],
-            Startup.FindRemovedTimeoutSettings(configuration));
-        Assert.Empty(Startup.FindRemovedTimeoutSettings(new ConfigurationBuilder().AddInMemoryCollection(OneSchedule()).Build()));
+        Assert.Equal(
+            [
+                "Rubidium:DefaultTimeoutSeconds must be between 11 and 3600 seconds (more than the 10-second connect timeout).",
+                "Schedule 'ping': TimeoutSeconds must be between 11 and 3600 seconds (more than the 10-second connect timeout).",
+            ],
+            Errors(Bind(values)));
+    }
+
+    [Theory]
+    [InlineData("11")]
+    [InlineData("3600")]
+    public void Timeouts_at_the_limits_are_valid(string seconds)
+    {
+        var values = OneSchedule();
+        values["Rubidium:DefaultTimeoutSeconds"] = seconds;
+        values["Rubidium:Schedules:0:TimeoutSeconds"] = seconds;
+
+        Assert.Empty(Errors(Bind(values)));
     }
 
     [Fact]

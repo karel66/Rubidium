@@ -85,7 +85,7 @@ public static class Program
         }
     }
 
-    /// <summary>Logs where the settings came from and warns about settings that are no longer used.</summary>
+    /// <summary>Logs where the settings came from.</summary>
     public static void LogConfigurationNotes(IHost host, Serilog.ILogger logger)
     {
         var serverSettings = ServerSettingsPath(host.Services.GetRequiredService<IHostEnvironment>().ContentRootPath);
@@ -93,10 +93,6 @@ public static class Program
             logger.Information("Server settings read from {Path}.", serverSettings);
         else
             logger.Information("No server settings file at {Path}; using appsettings.json only.", serverSettings);
-
-        foreach (var key in Startup.FindRemovedTimeoutSettings(host.Services.GetRequiredService<IConfiguration>()))
-            logger.Warning("{Setting} is no longer used and is ignored: every call times out after {Seconds} s.",
-                key, Http.ActionInvoker.Timeout.TotalSeconds);
     }
 
     /// <summary>

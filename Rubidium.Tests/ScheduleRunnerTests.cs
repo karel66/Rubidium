@@ -11,9 +11,9 @@ public sealed class ScheduleRunnerTests : IDisposable
     private readonly CancellationTokenSource _stopping = new();
     private ScheduleRunner? _runner;
 
-    private ScheduleRunner Start(string cron)
+    private ScheduleRunner Start(string cron, int timeoutSeconds = 30)
     {
-        _runner = _h.Runner(Harness.Schedule(cron));
+        _runner = _h.Runner(Harness.Schedule(cron, timeoutSeconds: timeoutSeconds));
         _runner.Start(_stopping.Token);
         return _runner;
     }
@@ -228,6 +228,22 @@ public sealed class ScheduleRunnerTests : IDisposable
     }
 
     [Fact]
+    public void A_longer_timeout_leaves_room_for_fewer_retries()
+    {
+        _h.Http.Respond = (_, _) => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+        Start("0 */5 * * * *", timeoutSeconds: 120);
+
+        WaitForFirstRunAtFivePast();
+        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait()); // 12:06 + 2:05 is before 12:10
+        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait()); // 12:07 + 2:05 too
+        _h.RunnerClock.NextWait(); // 12:07 failed; a retry at 12:08 could run until 12:10:05, so it waits for 12:10
+
+        Assert.Equal(3, _h.Http.Requests.Count);
+        Assert.Equal("[job] GET http://app.local/job failed after 0 ms on attempt 3: HTTP 503 Service Unavailable; next run 2026-12-08 12:10:00 +00:00",
+            Logs(LogLevel.Error).Last().Message);
+    }
+
+    [Fact]
     public void A_retry_is_made_when_it_leaves_exactly_the_margin()
     {
         _h.Http.Respond = (_, _) =>
@@ -261,7 +277,7 @@ public sealed class ScheduleRunnerTests : IDisposable
 
         WaitForFirstRunAtFivePast();
         Assert.True(inFlight.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
-        _h.Clock.Advance(Http.ActionInvoker.Timeout);
+        _h.Clock.Advance(TimeSpan.FromSeconds(30));
         _h.RunnerClock.NextWait(); // waiting for 12:10, not for a retry
 
         Assert.Single(_h.Http.Requests);

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using Rubidium.Http;
 using Rubidium.Options;
+using Rubidium.Scheduling;
 using Rubidium.Tests.Support;
 
 namespace Rubidium.Tests;
@@ -159,25 +160,28 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
-    public void Removed_timeout_settings_in_the_server_file_are_reported_in_the_log()
+    public void Timeouts_in_the_server_file_apply_to_the_schedules()
     {
         Directory.CreateDirectory(Path.Combine(_root, "config"));
         File.WriteAllText(Path.Combine(_root, "config", "appsettings.json"), """
-            { "Rubidium": { "DefaultTimeoutSeconds": 100,
-              "Schedules": [ { "Name": "slow", "Cron": "0 2 * * *", "Url": "http://127.0.0.1:5000/job", "TimeoutSeconds": 300 } ] } }
+            { "Rubidium": { "DefaultTimeoutSeconds": 45, "Schedules": [
+                { "Name": "slow", "Cron": "0 2 * * *", "Url": "http://127.0.0.1:5000/slow", "TimeoutSeconds": 300 },
+                { "Name": "usual", "Cron": "0 3 * * *", "Url": "http://127.0.0.1:5000/usual" } ] } }
             """);
 
         var (host, logger) = BuildHost([]);
         using (host)
         {
             using (logger)
+            {
                 Program.LogConfigurationNotes(host, logger);
+                var schedules = ScheduleParser.ParseEnabled(host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value);
+
+                Assert.Equal([TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(45)], schedules.Select(s => s.Timeout));
+            }
         }
 
-        var log = ReadLog();
-        Assert.Contains("[INF] Server settings read from ", log);
-        Assert.Contains("[WRN] Rubidium:DefaultTimeoutSeconds is no longer used and is ignored: every call times out after 30 s.", log);
-        Assert.Contains("[WRN] Rubidium:Schedules:0:TimeoutSeconds is no longer used and is ignored: every call times out after 30 s.", log);
+        Assert.Contains("[INF] Server settings read from ", ReadLog());
     }
 
     [Fact]

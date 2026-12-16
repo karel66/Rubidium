@@ -58,25 +58,10 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         return Logger;
     }
 
-    /// <summary>
-    /// The timeout settings that earlier versions read, where the configuration still sets them. The timeout is now
-    /// fixed, so binding drops them silently; Program warns about each so an admin knows the value doesn't apply.
-    /// </summary>
-    public static IReadOnlyList<string> FindRemovedTimeoutSettings(IConfiguration configuration)
-    {
-        var found = new List<string>();
-        var section = configuration.GetSection(RubidiumOptions.SectionName);
-        if (section["DefaultTimeoutSeconds"] is not null)
-            found.Add($"{RubidiumOptions.SectionName}:DefaultTimeoutSeconds");
-        foreach (var schedule in section.GetSection(nameof(RubidiumOptions.Schedules)).GetChildren())
-            if (schedule["TimeoutSeconds"] is not null)
-                found.Add($"{schedule.Path}:TimeoutSeconds");
-        return found;
-    }
 
     /// <summary>
     /// The handler behind the "Rubidium" client. A short connect timeout makes an unreachable server a retried
-    /// failure instead of a 30-second timeout, which isn't retried.
+    /// failure instead of a timeout, which isn't retried.
     /// </summary>
     public static SocketsHttpHandler CreatePrimaryHandler() => new() { ConnectTimeout = ActionInvoker.ConnectTimeout };
 
@@ -90,7 +75,7 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
 
         services.AddSingleton(TimeProvider.System);
 
-        // ActionInvoker enforces the 30-second timeout (with the testable TimeProvider), so the client itself never times out.
+        // ActionInvoker enforces each schedule's timeout (with the testable TimeProvider), so the client itself never times out.
         services.AddHttpClient(ActionInvoker.HttpClientName, client =>
         {
             client.Timeout = Timeout.InfiniteTimeSpan;

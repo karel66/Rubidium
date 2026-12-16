@@ -69,12 +69,25 @@ public static class ScheduleParser
         if (!TryParseTimeZone(zoneId, out var timeZone))
             errors.Add($"TimeZone '{zoneId}' is not a known time zone.");
 
+        // An invalid default is reported once, as Rubidium:DefaultTimeoutSeconds, not again for every schedule.
+        if (options.TimeoutSeconds is { } timeoutSeconds && !IsValidTimeout(timeoutSeconds))
+            errors.Add($"TimeoutSeconds {TimeoutRule}");
+
         if (errors.Count > 0)
             return false;
 
-        schedule = new Schedule(options.Name.Trim(), options.Cron.Trim(), cron!, new Uri(options.Url.Trim()), timeZone!);
+        schedule = new Schedule(options.Name.Trim(), options.Cron.Trim(), cron!, new Uri(options.Url.Trim()), timeZone!,
+            TimeSpan.FromSeconds(options.TimeoutSeconds ?? defaults.DefaultTimeoutSeconds));
         return true;
     }
+
+    public static bool IsValidTimeout(int seconds) =>
+        seconds is >= RubidiumOptions.MinTimeoutSeconds and <= RubidiumOptions.MaxTimeoutSeconds;
+
+    /// <summary>Error text for a timeout outside the allowed range, after the setting's name.</summary>
+    public static string TimeoutRule =>
+        $"must be between {RubidiumOptions.MinTimeoutSeconds} and {RubidiumOptions.MaxTimeoutSeconds} seconds "
+        + $"(more than the {Http.ActionInvoker.ConnectTimeout.TotalSeconds:0}-second connect timeout).";
 
     /// <summary>Parses all enabled schedules. Configuration is validated at startup, so errors here are a bug.</summary>
     public static IReadOnlyList<Schedule> ParseEnabled(RubidiumOptions options) =>

@@ -6,9 +6,9 @@ at every occurrence Rubidium sends an HTTP `GET` to the URL and logs the result 
 - Each schedule runs on its own thread, so a slow or failing URL never delays the others.
 - Runs of the same schedule never overlap. If a run lasts past later occurrences, those are skipped (with a
   warning in the log), not caught up afterwards. Occurrences missed while the service was stopped are not run.
-- A `2xx` response is success. Any other status, a timeout (fixed at 30 seconds) or a connection error is
-  logged as an error and the call is retried every minute until it succeeds or the next scheduled run is due;
-  see [Timeout and retries](#timeout-and-retries).
+- A `2xx` response is success. Any other status, a timeout (30 seconds unless configured) or a connection
+  error is logged as an error. Failures other than a timeout are retried every minute until the call succeeds
+  or the next scheduled run is due; see [Timeout and retries](#timeout-and-retries).
 
 ## Configuration
 
@@ -44,8 +44,10 @@ All settings, as they could appear in either file:
       "FileSizeLimitMB": 50
     },
     "DefaultTimeZone": "Local",
+    "DefaultTimeoutSeconds": 30,
     "Schedules": [
-      { "Name": "nightly-sync", "Cron": "0 2 * * *", "Url": "https://app.local/jobs/sync" },
+      { "Name": "nightly-sync", "Cron": "0 2 * * *", "Url": "https://app.local/jobs/sync",
+        "TimeoutSeconds": 120 },
       { "Name": "heartbeat", "Cron": "*/30 * * * * *", "Url": "http://localhost:5000/ping",
         "TimeZone": "UTC" },
       { "Name": "old-report", "Enabled": false }
@@ -62,11 +64,13 @@ All settings, as they could appear in either file:
 | `Cron` | yes | When to run; see below. |
 | `Url` | yes | Absolute `http://` or `https://` URL, called with `GET`. Only the status code is used; the body is ignored. |
 | `TimeZone` | no | Time zone the cron expression is read in. Default: `DefaultTimeZone`. |
+| `TimeoutSeconds` | no | How long to wait for the response headers, 11 to 3600. Default: `DefaultTimeoutSeconds`. |
 | `Enabled` | no | `false` keeps the schedule in the file without running it. A disabled schedule only needs a `Name`. Default: `true`. |
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `DefaultTimeZone` | `Local` | `Local` (the server's time zone), `UTC`, or a Windows or IANA id such as `W. Europe Standard Time` or `Europe/Tallinn`. |
+| `DefaultTimeoutSeconds` | `30` | Timeout for schedules that don't set their own, 11 to 3600 seconds. |
 
 The service also starts with no schedules, or with all of them disabled: it then calls nothing and logs a
 warning. The shipped `appsettings.json` has no schedules, so a fresh install runs idle until you add some to
@@ -74,29 +78,30 @@ the server settings file.
 
 ### Timeout and retries
 
-A call fails if the response headers haven't arrived within **30 seconds**. This is fixed for every schedule;
-the earlier `TimeoutSeconds` and `DefaultTimeoutSeconds` settings no longer exist. If a settings file still has
-them, they are ignored and a warning naming each one is logged at startup. Connecting to the server (DNS lookup,
-TCP and TLS) must succeed within the first **10 seconds**; otherwise the call fails with
-`Could not connect within 10 s`.
+A call fails if the response headers haven't arrived within the schedule's timeout: `TimeoutSeconds`, or
+`DefaultTimeoutSeconds` (**30 seconds** unless set) when the schedule has none. It must be from 11 to 3600
+seconds, longer than the connect limit: connecting to the server (DNS lookup, TCP and TLS) must succeed within
+the first **10 seconds**, or the call fails with `Could not connect within 10 s`. That way a slow connect is
+always reported as a connection error, which is retried, and never as a timeout, which isn't.
 
 A failed call (non-`2xx` status, connection error, unexpected error) is retried **every minute**, counted from
 when the failed attempt ended, until one succeeds. A retry is only made if it can finish, even by timing out,
-with 5 seconds to spare before the schedule's next run. So the failed attempt must end at least 1 minute
-35 seconds before the next run, and the retry then starts at least 35 seconds before it. Otherwise the next run
-takes over and starts its own retries if it fails too. So a schedule that runs every minute or more often is never
-retried, a 2-minute schedule gets at most one retry, and a nightly one is retried all night until the call goes
-through.
+with 5 seconds to spare before the schedule's next run. With the default 30-second timeout, the failed attempt
+must end at least 1 minute 35 seconds before the next run, and the retry then starts at least 35 seconds before
+it; a longer timeout needs that much more room. Otherwise the next run takes over and starts its own retries if
+it fails too. So with the default timeout a schedule that runs every minute or more often is never retried, a
+2-minute schedule gets at most one retry, and a nightly one is retried all night until the call goes through.
 
 A call that **timed out is not retried**: Rubidium only stopped waiting, and the target may still be doing the
 work, so calling again could start it twice. The next scheduled run calls it again. Action URLs should therefore
-reply within 30 seconds; for longer work, start it and reply at once (e.g. `202 Accepted`).
+reply within the timeout; for longer work, raise the schedule's `TimeoutSeconds`, or start the work and reply at
+once (e.g. `202 Accepted`).
 
 **Action URLs must be safe to call again.** Other failures can also come after the server received the request,
 and those are retried: a `502` or `504` from a reverse proxy whose own time limit ran out while the job kept
 running, or a connection dropped while the reply was on its way (an app pool recycle, for example). The job then
 runs again a minute later, possibly while the first run is still going. Make the job skip or join work that is
-already in progress, or keep any proxy's time limit above 30 seconds so Rubidium's timeout comes first.
+already in progress, or keep any proxy's time limit above the schedule's timeout so Rubidium's timeout comes first.
 
 Each failure is logged as an error with the time of the retry or of the next run; a retry that succeeds is logged
 with its attempt number:
