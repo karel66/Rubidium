@@ -19,7 +19,6 @@ namespace Rubidium.Tests;
 public sealed class EndToEndTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "rubidium-e2e-" + Guid.NewGuid().ToString("N"));
-    private readonly TestWebServer _server = new();
 
     public EndToEndTests() => Directory.CreateDirectory(AppFolder);
 
@@ -31,8 +30,8 @@ public sealed class EndToEndTests : IDisposable
 
     public void Dispose()
     {
-        _server.Dispose();
-        Directory.Delete(_root, recursive: true);
+        if (Directory.Exists(_root))
+            Directory.Delete(_root, recursive: true);
     }
 
     private (IHost Host, Serilog.Core.Logger Logger) BuildHost(Dictionary<string, string?> settings)
@@ -61,14 +60,15 @@ public sealed class EndToEndTests : IDisposable
     public async Task Calls_each_url_on_schedule_and_logs_the_results()
     {
         var ct = TestContext.Current.CancellationToken;
+        using var server = new TestWebServer();
         var (host, logger) = BuildHost(new()
         {
             ["Rubidium:Schedules:0:Name"] = "ok",
             ["Rubidium:Schedules:0:Cron"] = "* * * * * *",
-            ["Rubidium:Schedules:0:Url"] = _server.Url("ok").ToString(),
+            ["Rubidium:Schedules:0:Url"] = server.Url("ok").ToString(),
             ["Rubidium:Schedules:1:Name"] = "broken",
             ["Rubidium:Schedules:1:Cron"] = "* * * * * *",
-            ["Rubidium:Schedules:1:Url"] = _server.Url("status/500").ToString(),
+            ["Rubidium:Schedules:1:Url"] = server.Url("status/500").ToString(),
             ["Rubidium:Schedules:2:Name"] = "parked",
             ["Rubidium:Schedules:2:Enabled"] = "false",
         });
@@ -83,7 +83,7 @@ public sealed class EndToEndTests : IDisposable
             var seen = new List<string>();
             var deadline = DateTime.UtcNow.AddSeconds(10);
             while ((seen.Count(p => p == "/ok") < 2 || seen.Count(p => p == "/status/500") < 2) && DateTime.UtcNow < deadline)
-                if (_server.Requests.TryTake(out var request, 1000, ct))
+                if (server.Requests.TryTake(out var request, 1000, ct))
                 {
                     Assert.Equal("GET", request.Method);
                     Assert.Equal("Rubidium/1.0", request.UserAgent);
@@ -129,8 +129,6 @@ public sealed class EndToEndTests : IDisposable
             Assert.Contains(ex.Failures, f => f.StartsWith("Schedule 'bad': Cron 'every day' is invalid"));
             Assert.Contains(ex.Failures, f => f.StartsWith("Schedule 'bad': Url 'app.local/run'"));
         }
-
-        Assert.Empty(_server.Requests);
     }
 
     [Fact]
