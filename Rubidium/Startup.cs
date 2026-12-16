@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Options;
-using Rubidium.Authentication;
 using Rubidium.Hosting;
 using Rubidium.Http;
 using Rubidium.Logging;
@@ -52,17 +51,23 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         services.AddSerilog(logger, dispose: true);
     }
 
-    /// <summary>Adds the options (validated at startup), the HTTP invoker and the scheduler.</summary>
+    /// <summary>Adds the options (validated and parsed once at startup), the HTTP invoker and the scheduler.</summary>
     public void ConfigureRubidium(IServiceCollection services)
     {
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<RubidiumConfigParser>();
+
         services.AddOptions<RubidiumOptions>()
             .Configure(options => OptionsBinding.Bind(Configuration.GetSection(RubidiumOptions.SectionName), options))
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<RubidiumOptions>, RubidiumOptionsValidator>();
-        // Reading Value runs the validation first, so only valid schedules get here.
-        services.AddSingleton(sp => ScheduleParser.ParseAll(sp.GetRequiredService<IOptions<RubidiumOptions>>().Value).Schedules);
 
-        services.AddSingleton(TimeProvider.System);
+        // ValidateOnStart populates IOptionsMonitor<RubidiumOptions>, so reading CurrentValue reuses that same
+        // validated options instance (whereas IOptions<T> creates a second copy via IOptionsFactory<T>).
+        services.AddSingleton(sp =>
+            sp.GetRequiredService<RubidiumConfigParser>().Parse(sp.GetRequiredService<IOptionsMonitor<RubidiumOptions>>().CurrentValue).Schedules);
+        services.AddSingleton(sp =>
+            sp.GetRequiredService<RubidiumConfigParser>().Parse(sp.GetRequiredService<IOptionsMonitor<RubidiumOptions>>().CurrentValue).Totp!);
 
         // ActionInvoker enforces each schedule's timeout (with the testable TimeProvider), so the client itself never times out.
         services.AddHttpClient(ActionInvoker.HttpClientName, client =>
@@ -70,10 +75,6 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
             client.Timeout = Timeout.InfiniteTimeSpan;
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Rubidium/1.0");
         }).ConfigurePrimaryHttpMessageHandler(ActionInvoker.CreatePrimaryHandler);
-        // Reading Value runs the options validation first, so a bad seed fails with the usual configuration error.
-        services.AddSingleton(sp => new Totp(
-            Base32.Decode(sp.GetRequiredService<IOptions<RubidiumOptions>>().Value.Seed),
-            sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton<ActionInvoker>();
 
         services.AddSingleton<ServiceFailure>();

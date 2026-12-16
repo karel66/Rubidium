@@ -18,7 +18,7 @@ public class OptionsTests
     }
 
     private static IReadOnlyList<string> Errors(RubidiumOptions options) =>
-        new RubidiumOptionsValidator().Validate(null, options).Failures?.ToList() ?? [];
+        new RubidiumOptionsValidator(new RubidiumConfigParser(TimeProvider.System)).Validate(null, options).Failures?.ToList() ?? [];
 
     private static Dictionary<string, string?> OneSchedule(string cron = "*/5 * * * *", string url = "http://localhost/ping") => new()
     {
@@ -114,8 +114,8 @@ public class OptionsTests
     [Fact]
     public void The_minimum_timeout_is_longer_than_the_connect_timeout()
     {
-        Assert.True(TimeSpan.FromSeconds(RubidiumOptions.MinTimeoutSeconds) > Http.ActionInvoker.ConnectTimeout);
-        Assert.Equal(11, RubidiumOptions.MinTimeoutSeconds);
+        Assert.True(TimeSpan.FromSeconds(Http.ActionInvoker.MinTimeoutSeconds) > Http.ActionInvoker.ConnectTimeout);
+        Assert.Equal(11, Http.ActionInvoker.MinTimeoutSeconds);
     }
 
     [Theory]
@@ -216,6 +216,18 @@ public class OptionsTests
         Assert.Contains(errors, e => e.Contains("Logging:Directory"));
         Assert.Contains(errors, e => e.Contains("RetainedFileCount"));
         Assert.Contains(errors, e => e.Contains("FileSizeLimitMB"));
+    }
+
+    [Fact]
+    public void Invalid_default_time_zone_is_reported_once_not_repeated_per_schedule()
+    {
+        var values = OneSchedule();
+        values["Rubidium:DefaultTimeZone"] = "Nowhere";
+        values["Rubidium:Schedules:1:Name"] = "second";
+        values["Rubidium:Schedules:1:Cron"] = "*/5 * * * *";
+        values["Rubidium:Schedules:1:Url"] = "http://localhost/second";
+
+        Assert.Equal(["Rubidium:DefaultTimeZone 'Nowhere' is not a known time zone."], Errors(Bind(values)));
     }
 
     [Fact]

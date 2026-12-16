@@ -197,6 +197,25 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task Configuration_is_parsed_only_once_across_validation_and_service_resolution()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = BuildHost(new()
+        {
+            ["Rubidium:Schedules:0:Name"] = "only",
+            ["Rubidium:Schedules:0:Cron"] = "0 2 * * *",
+            ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:5000/",
+        });
+
+        await host.StartAsync(ct);
+        _ = host.Services.GetRequiredService<ScheduleSet>();
+        _ = host.Services.GetRequiredService<Totp>();
+        await host.StopAsync(ct);
+
+        Assert.Equal(1, host.Services.GetRequiredService<RubidiumConfigParser>().ParseCount);
+    }
+
+    [Fact]
     public void A_missing_server_settings_file_is_fine()
     {
         using var host = BuildHost(new() { ["Rubidium:Schedules:0:Name"] = "only", ["Rubidium:Schedules:0:Cron"] = "0 2 * * *", ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:5000/" });

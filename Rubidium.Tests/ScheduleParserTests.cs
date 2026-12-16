@@ -97,7 +97,7 @@ public class ScheduleParserTests
     [InlineData("local")]
     public void Empty_or_local_time_zone_is_server_local(string? id)
     {
-        Assert.True(ScheduleParser.TryParseTimeZone(id, out var zone));
+        Assert.True(Schedule.TryParseTimeZone(id, out var zone));
         Assert.Equal(TimeZoneInfo.Local, zone);
     }
 
@@ -134,7 +134,7 @@ public class ScheduleParserTests
                 new() { Name = "X", Cron = "* * * * *", Url = "http://a/" },
             ],
         };
-        Assert.False(ScheduleParser.TryParseCron("bad", out _, out var cronError));
+        Assert.False(Schedule.TryParseCron("bad", out _, out var cronError));
 
         Assert.Equal(
             ["Rubidium:Schedules:0: Name is required.", $"Schedule 'x': {cronError}", "Schedule name 'x' is used more than once."],

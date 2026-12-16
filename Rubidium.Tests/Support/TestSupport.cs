@@ -136,13 +136,14 @@ internal sealed class Harness
         RunnerClock = new WaitTrackingTimeProvider(Clock);
         Http = new RecordingHandler(Clock);
         // The invoker uses the plain fake clock so its timeout timers don't show up as runner waits.
-        Invoker = new ActionInvoker(new HandlerFactory(Http), Clock, new Totp(Base32.Decode(TestSeed.Value), Clock));
+        Assert.True(Totp.TryCreate(TestSeed.Value, Clock, out var totp, out _));
+        Invoker = new ActionInvoker(new HandlerFactory(Http), Clock, totp!);
         Failure = new ServiceFailure(ServiceLifetime, AppLifetime);
     }
 
     public static Schedule Schedule(string cron, string name = "job", int timeoutSeconds = 30)
     {
-        Assert.True(ScheduleParser.TryParseCron(cron, out var expression, out var error), error);
+        Assert.True(Rubidium.Scheduling.Schedule.TryParseCron(cron, out var expression, out var error), error);
         return new Schedule(name, cron, expression, new Uri($"http://app.local/{name}"), TimeZoneInfo.Utc,
             TimeSpan.FromSeconds(timeoutSeconds));
     }

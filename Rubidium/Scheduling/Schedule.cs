@@ -1,16 +1,109 @@
+using System.Diagnostics.CodeAnalysis;
 using Cronos;
 
 namespace Rubidium.Scheduling;
 
 /// <summary>A schedule from configuration, parsed and with defaults applied.</summary>
-/// <param name="Timeout">How long a call may take to return its response headers.</param>
-public sealed record Schedule(string Name, string CronText, CronExpression Cron, Uri Url, TimeZoneInfo TimeZone, TimeSpan Timeout)
+public sealed record Schedule
 {
+    private readonly string _name = "";
+    private readonly Uri _url = null!;
+    private readonly TimeSpan _timeout;
+
+    public Schedule(string Name, string CronText, CronExpression Cron, Uri Url, TimeZoneInfo TimeZone, TimeSpan Timeout)
+    {
+        ArgumentNullException.ThrowIfNull(CronText);
+        ArgumentNullException.ThrowIfNull(Cron);
+        ArgumentNullException.ThrowIfNull(TimeZone);
+
+        this.Name = Name;
+        this.CronText = CronText;
+        this.Cron = Cron;
+        this.Url = Url;
+        this.TimeZone = TimeZone;
+        this.Timeout = Timeout;
+    }
+
+    public string Name
+    {
+        get => _name;
+        init => _name = !string.IsNullOrWhiteSpace(value)
+            ? value
+            : throw new ArgumentException("Schedule name is required.", nameof(Name));
+    }
+
+    public string CronText { get; init; }
+
+    public CronExpression Cron { get; init; }
+
+    public Uri Url
+    {
+        get => _url;
+        init => _url = IsHttpUrl(value)
+            ? value
+            : throw new ArgumentException("Schedule URL must be an absolute http or https URL.", nameof(Url));
+    }
+
+    public TimeZoneInfo TimeZone { get; init; }
+
+    /// <summary>How long a call may take to return its response headers.</summary>
+    public TimeSpan Timeout
+    {
+        get => _timeout;
+        init => _timeout = value > TimeSpan.Zero
+            ? value
+            : throw new ArgumentException("Schedule timeout must be positive.", nameof(Timeout));
+    }
+
     /// <summary>The URL as written to logs: no user info or fragment, query values masked. See <see cref="Redact"/>.</summary>
     public string LogUrl => Redact(Url); // computed, not stored: a `with` copy that changes Url must not keep the old value
 
     /// <summary>First occurrence strictly after <paramref name="after"/>, or null if the expression never fires again.</summary>
     public DateTimeOffset? GetNextOccurrence(DateTimeOffset after) => Cron.GetNextOccurrence(after, TimeZone);
+
+    public static bool IsHttpUrl([NotNullWhen(true)] Uri? url) =>
+        url is { IsAbsoluteUri: true } && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps);
+
+    /// <summary>"Local" (or empty) and "UTC" are shortcuts; anything else is a Windows or IANA time zone id.</summary>
+    public static bool TryParseTimeZone(string? id, [NotNullWhen(true)] out TimeZoneInfo? timeZone)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id.Trim().Equals("Local", StringComparison.OrdinalIgnoreCase))
+        {
+            timeZone = TimeZoneInfo.Local;
+            return true;
+        }
+        if (id.Trim().Equals("UTC", StringComparison.OrdinalIgnoreCase))
+        {
+            timeZone = TimeZoneInfo.Utc;
+            return true;
+        }
+        return TimeZoneInfo.TryFindSystemTimeZoneById(id.Trim(), out timeZone);
+    }
+
+    /// <summary>6 fields means the first one is seconds; otherwise the standard 5-field format (or a macro like @daily).</summary>
+    public static bool TryParseCron(string? text, [NotNullWhen(true)] out CronExpression? cron, [NotNullWhen(false)] out string? error)
+    {
+        cron = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            error = "Cron is required.";
+            return false;
+        }
+
+        var fields = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var format = fields.Length == 6 ? CronFormat.IncludeSeconds : CronFormat.Standard;
+        try
+        {
+            cron = CronExpression.Parse(string.Join(' ', fields), format);
+            error = null;
+            return true;
+        }
+        catch (CronFormatException ex)
+        {
+            error = $"Cron '{text}' is invalid: {ex.Message}";
+            return false;
+        }
+    }
 
     /// <summary>
     /// Removes what may hold secrets before a URL goes into a log file: the <c>user:password@</c> part is dropped

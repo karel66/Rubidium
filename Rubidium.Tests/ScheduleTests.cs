@@ -1,3 +1,4 @@
+using Cronos;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Tests;
@@ -15,5 +16,18 @@ public class ScheduleTests
     public void Redact_removes_what_may_hold_secrets(string url, string expected)
     {
         Assert.Equal(expected, Schedule.Redact(new Uri(url)));
+    }
+
+    [Fact]
+    public void Constructor_enforces_schedule_invariants()
+    {
+        var cron = CronExpression.Parse("* * * * *");
+        var url = new Uri("https://app.local/run");
+        var timeout = TimeSpan.FromSeconds(30);
+
+        Assert.Throws<ArgumentException>(() => new Schedule(" ", "* * * * *", cron, url, TimeZoneInfo.Utc, timeout));
+        Assert.Throws<ArgumentException>(() => new Schedule("job", "* * * * *", cron, new Uri("/relative", UriKind.Relative), TimeZoneInfo.Utc, timeout));
+        Assert.Throws<ArgumentException>(() => new Schedule("job", "* * * * *", cron, new Uri("ftp://app.local/file"), TimeZoneInfo.Utc, timeout));
+        Assert.Throws<ArgumentException>(() => new Schedule("job", "* * * * *", cron, url, TimeZoneInfo.Utc, TimeSpan.Zero));
     }
 }

@@ -22,6 +22,22 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
     public static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
+    /// One second more than <see cref="ConnectTimeout"/>: otherwise a slow connect would end as a timeout, which
+    /// isn't retried, instead of as a connection error, which is.
+    /// </summary>
+    public static readonly int MinTimeoutSeconds = (int)Math.Ceiling(ConnectTimeout.TotalSeconds) + 1;
+
+    public const int MaxTimeoutSeconds = 3600;
+
+    public static bool IsValidTimeout(int seconds) =>
+        seconds >= MinTimeoutSeconds && seconds <= MaxTimeoutSeconds;
+
+    /// <summary>Error text for a timeout outside the allowed range, after the setting's name.</summary>
+    public static string TimeoutRule =>
+        $"must be between {MinTimeoutSeconds} and {MaxTimeoutSeconds} seconds "
+        + $"(more than the {ConnectTimeout.TotalSeconds:0}-second connect timeout).";
+
+    /// <summary>
     /// The handler behind the "Rubidium" client. A short connect timeout makes an unreachable server a retried
     /// failure instead of a timeout, which isn't retried.
     /// </summary>

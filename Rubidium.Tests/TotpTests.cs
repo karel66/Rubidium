@@ -61,4 +61,26 @@ public class TotpTests
         Assert.False(Base32.IsValid(text));
         Assert.Throws<FormatException>(() => Base32.Decode(text));
     }
+
+    [Fact]
+    public void TryCreate_validates_seed_and_creates_totp()
+    {
+        var time = new FakeTimeProvider(DateTimeOffset.FromUnixTimeSeconds(1111111109));
+
+        Assert.True(Totp.TryCreate(TestSeed.Value, time, out var totp, out var error));
+        Assert.Null(error);
+        Assert.Equal(Totp.Compute(RfcKey, 1111111109), totp!.Current());
+
+        Assert.False(Totp.TryCreate("", time, out _, out var emptyError));
+        Assert.Equal("Seed is required: 32 base32 characters (A-Z, 2-7).", emptyError);
+
+        Assert.False(Totp.TryCreate("too-short", time, out _, out var invalidError));
+        Assert.Equal("Seed must be exactly 32 base32 characters (A-Z, 2-7), without spaces or '='.", invalidError);
+    }
+
+    [Fact]
+    public void Constructor_rejects_wrong_key_length()
+    {
+        Assert.Throws<ArgumentException>(() => new Totp(new byte[10], new FakeTimeProvider()));
+    }
 }
