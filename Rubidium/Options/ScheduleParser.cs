@@ -1,5 +1,4 @@
 using System.Diagnostics.CodeAnalysis;
-using Rubidium.Http;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Options;
@@ -44,11 +43,11 @@ public static class ScheduleParser
             Schedule.TryParseTimeZone(defaults.DefaultTimeZone, out timeZone);
         }
 
-        if (options.TimeoutSeconds is { } explicitTimeout && !ActionInvoker.IsValidTimeout(explicitTimeout))
-            errors.Add($"TimeoutSeconds {explicitTimeout} {ActionInvoker.TimeoutRule}");
+        if (options.TimeoutSeconds is { } explicitTimeout && !Schedule.IsValidTimeout(explicitTimeout))
+            errors.Add($"TimeoutSeconds {explicitTimeout} {Schedule.TimeoutRule}");
 
         var effectiveTimeout = options.TimeoutSeconds ?? defaults.DefaultTimeoutSeconds;
-        if (errors.Count > 0 || timeZone is null || !ActionInvoker.IsValidTimeout(effectiveTimeout))
+        if (errors.Count > 0 || timeZone is null || !Schedule.IsValidTimeout(effectiveTimeout))
             return false;
 
         schedule = new Schedule(options.Name.Trim(), options.Cron.Trim(), cron!, parsedUrl!, timeZone,
@@ -69,8 +68,8 @@ public static class ScheduleParser
         // Reported once here, not for every schedule; TryParse then rejects the schedules that rely on them.
         if (!Schedule.TryParseTimeZone(options.DefaultTimeZone, out _))
             errors.Add($"Rubidium:DefaultTimeZone '{options.DefaultTimeZone}' is not a known time zone.");
-        if (!ActionInvoker.IsValidTimeout(options.DefaultTimeoutSeconds))
-            errors.Add($"Rubidium:DefaultTimeoutSeconds {options.DefaultTimeoutSeconds} {ActionInvoker.TimeoutRule}");
+        if (!Schedule.IsValidTimeout(options.DefaultTimeoutSeconds))
+            errors.Add($"Rubidium:DefaultTimeoutSeconds {options.DefaultTimeoutSeconds} {Schedule.TimeoutRule}");
 
         for (var i = 0; i < options.Schedules.Count; i++)
         {

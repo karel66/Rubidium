@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Cronos;
+using Rubidium.Http;
 
 namespace Rubidium.Scheduling;
 
@@ -58,13 +59,29 @@ public sealed record Schedule
         init => _timeZone = value ?? throw new ArgumentNullException(nameof(TimeZone));
     }
 
-    /// <summary>How long a call may take to return its response headers.</summary>
+    /// <summary>
+    /// One second more than <see cref="ActionInvoker.ConnectTimeout"/>: otherwise a slow connect would end as a timeout, which
+    /// isn't retried, instead of as a connection error, which is.
+    /// </summary>
+    public static readonly int MinTimeoutSeconds = (int)Math.Ceiling(ActionInvoker.ConnectTimeout.TotalSeconds) + 1;
+
+    public const int MaxTimeoutSeconds = 3600;
+
+    public static bool IsValidTimeout(int seconds) =>
+        seconds >= MinTimeoutSeconds && seconds <= MaxTimeoutSeconds;
+
+    /// <summary>Error text for a timeout outside the allowed range, after the setting's name.</summary>
+    public static string TimeoutRule =>
+        $"must be between {MinTimeoutSeconds} and {MaxTimeoutSeconds} seconds "
+        + $"(more than the {ActionInvoker.ConnectTimeout.TotalSeconds:0}-second connect timeout).";
+
+    /// <summary>How long a call may take to return its response headers: whole seconds, see <see cref="TimeoutRule"/>.</summary>
     public TimeSpan Timeout
     {
         get => _timeout;
-        init => _timeout = value > TimeSpan.Zero
+        init => _timeout = value >= TimeSpan.FromSeconds(MinTimeoutSeconds) && value <= TimeSpan.FromSeconds(MaxTimeoutSeconds)
             ? value
-            : throw new ArgumentException("Schedule timeout must be positive.", nameof(Timeout));
+            : throw new ArgumentException($"Schedule timeout {value.TotalSeconds:0.###} s {TimeoutRule}", nameof(Timeout));
     }
 
     /// <summary>The URL as written to logs: no user info or fragment, query values masked. See <see cref="Redact"/>.</summary>

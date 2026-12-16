@@ -114,8 +114,8 @@ public class OptionsTests
     [Fact]
     public void The_minimum_timeout_is_longer_than_the_connect_timeout()
     {
-        Assert.True(TimeSpan.FromSeconds(Http.ActionInvoker.MinTimeoutSeconds) > Http.ActionInvoker.ConnectTimeout);
-        Assert.Equal(11, Http.ActionInvoker.MinTimeoutSeconds);
+        Assert.True(TimeSpan.FromSeconds(Rubidium.Scheduling.Schedule.MinTimeoutSeconds) > Http.ActionInvoker.ConnectTimeout);
+        Assert.Equal(11, Rubidium.Scheduling.Schedule.MinTimeoutSeconds);
     }
 
     [Theory]

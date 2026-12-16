@@ -41,4 +41,19 @@ public class ScheduleTests
         Assert.Throws<ArgumentNullException>(() => schedule with { Cron = null! });
         Assert.Throws<ArgumentNullException>(() => schedule with { TimeZone = null! });
     }
+
+    [Fact]
+    public void Timeout_must_be_within_the_allowed_range()
+    {
+        var cron = CronExpression.Parse("* * * * *");
+        var url = new Uri("https://app.local/run");
+        Schedule Make(int seconds) => new("job", "* * * * *", cron, url, TimeZoneInfo.Utc, TimeSpan.FromSeconds(seconds));
+
+        Assert.Throws<ArgumentException>(() => Make(10));
+        Assert.Throws<ArgumentException>(() => Make(3601));
+        Assert.Throws<ArgumentException>(() => Make(30) with { Timeout = TimeSpan.FromSeconds(10) });
+        Assert.Throws<ArgumentException>(() => Make(30) with { Timeout = TimeSpan.FromSeconds(3601) });
+        Assert.Equal(TimeSpan.FromSeconds(11), Make(11).Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(3600), Make(3600).Timeout);
+    }
 }
