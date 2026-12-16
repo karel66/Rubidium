@@ -64,9 +64,8 @@ public class SchedulerServiceTests
 
         await service.StartAsync(ct);
 
-        Assert.True(h.AppLifetime.ApplicationStopping.WaitHandle.WaitOne(TimeSpan.FromSeconds(5)), "The service was not stopped.");
+        Assert.True(h.Failure.Stopped.Wait(TimeSpan.FromSeconds(5), ct), "The service was not stopped.");
         Assert.Equal(Hosting.ExitCodes.Error, h.Failure.ExitCode);
-        Assert.Equal(Hosting.ExitCodes.Error, h.ServiceLifetime.ExitCode);
         await service.StopAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
         Assert.False(Assert.Single(service.Runners).IsRunning);
     }

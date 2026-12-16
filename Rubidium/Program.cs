@@ -70,7 +70,7 @@ public static class Program
                 {
                     host.WaitForShutdown();
                     // Non-zero if a schedule failed unexpectedly or stopping went wrong; the SCM got the same code.
-                    return host.Services.GetRequiredService<ServiceFailure>().ExitCode;
+                    return host.Services.GetRequiredService<IServiceFailure>().ExitCode;
                 }
                 catch (Exception ex)
                 {

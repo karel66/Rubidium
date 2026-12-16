@@ -10,7 +10,7 @@ namespace Rubidium.Scheduling;
 /// Critical and reported through <c>onFatal</c>, instead of escaping the thread and crashing the process.
 /// </summary>
 public sealed class ScheduleRunner(
-    Schedule schedule, ActionInvoker invoker, TimeProvider timeProvider, ILogger logger, Action<Exception>? onFatal = null)
+    Schedule schedule, IActionInvoker invoker, TimeProvider timeProvider, ILogger logger, Action<Exception>? onFatal = null)
 {
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss zzz";
 
@@ -91,7 +91,7 @@ public sealed class ScheduleRunner(
             Exception? unexpected = null;
             try
             {
-                result = invoker.Invoke(schedule.Url, schedule.Timeout, stopping);
+                result = invoker.InvokeAsync(schedule.Url, schedule.Timeout, stopping).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {

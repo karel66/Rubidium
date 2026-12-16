@@ -7,17 +7,19 @@ namespace Rubidium.Hosting;
 /// reports Stopped to the SCM, which happens inside the host's own stop; setting it afterwards is too late. So
 /// components call this as soon as they hit the error, and Program returns <see cref="ExitCode"/> at the end.
 /// </summary>
-public sealed class ServiceFailure(IHostLifetime lifetime, IHostApplicationLifetime applicationLifetime)
+public sealed class ServiceFailure(IHostLifetime lifetime, IHostApplicationLifetime applicationLifetime) : IServiceFailure
 {
     private int _exitCode;
 
     /// <summary>0, or the code of the first failure.</summary>
     public int ExitCode => Volatile.Read(ref _exitCode);
 
-    /// <summary>Records <paramref name="exitCode"/> for the SCM and the process. The first failure wins.</summary>
+    /// <summary>Records <paramref name="exitCode"/> for the SCM and the process. The first non-zero failure wins.</summary>
     public void SetExitCode(int exitCode)
     {
-        Interlocked.CompareExchange(ref _exitCode, exitCode, 0);
+        if (exitCode == ExitCodes.Success)
+            return;
+        Interlocked.CompareExchange(ref _exitCode, exitCode, ExitCodes.Success);
         if (lifetime is ServiceBase service)
             service.ExitCode = ExitCode;
     }

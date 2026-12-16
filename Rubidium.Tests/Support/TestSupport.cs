@@ -1,14 +1,12 @@
 using System.Collections.Concurrent;
 using System.Net;
+using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
-using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Rubidium.Authentication;
 using Rubidium.Hosting;
 using Rubidium.Http;
-using Rubidium.Options;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Tests.Support;
@@ -65,14 +63,11 @@ internal sealed class RecordingHandler(TimeProvider time) : HttpMessageHandler
     public RecordedRequest NextRequest() =>
         Requests.TryTake(out var request, TimeSpan.FromSeconds(5)) ? request : throw new TimeoutException("No request was sent.");
 
-    protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         Requests.Add(new RecordedRequest(request.RequestUri!, time.GetUtcNow(), Thread.CurrentThread.Name));
-        return Respond(request, cancellationToken);
+        return Task.Run(() => Respond(request, cancellationToken), CancellationToken.None);
     }
-
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-        Task.FromResult(Send(request, cancellationToken));
 }
 
 internal sealed class HandlerFactory(HttpMessageHandler handler) : IHttpClientFactory
@@ -102,33 +97,48 @@ internal sealed class ListLogger : ILogger, ILoggerProvider
     public void Dispose() { }
 }
 
-/// <summary>Stands in for WindowsServiceLifetime: a ServiceBase that records the stop instead of telling the SCM.</summary>
-internal sealed class RecordingServiceLifetime : System.ServiceProcess.ServiceBase, IHostLifetime
+internal sealed class RecordingServiceFailure : IServiceFailure
 {
-    public bool StopRequested { get; private set; }
+    private int _exitCode;
 
-    public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+    public ManualResetEventSlim Stopped { get; } = new();
 
-    public Task StopAsync(CancellationToken cancellationToken)
+    public int ExitCode => Volatile.Read(ref _exitCode);
+
+    public bool StopRequested => Stopped.IsSet;
+
+    public void SetExitCode(int exitCode)
     {
-        StopRequested = true;
-        return Task.CompletedTask;
+        if (exitCode != ExitCodes.Success)
+            Interlocked.CompareExchange(ref _exitCode, exitCode, ExitCodes.Success);
     }
+
+    public void StopService(int exitCode)
+    {
+        SetExitCode(exitCode);
+        Stopped.Set();
+    }
+}
+
+internal sealed class StubHostEnvironment(string environmentName = "Production", string contentRootPath = "") : IHostEnvironment
+{
+    public string EnvironmentName { get; set; } = environmentName;
+    public string ApplicationName { get; set; } = Program.ServiceName;
+    public string ContentRootPath { get; set; } = contentRootPath;
+    public IFileProvider ContentRootFileProvider { get; set; } = new NullFileProvider();
 }
 
 /// <summary>A clock, an HTTP stub and a logger wired together for runner and service tests.</summary>
 internal sealed class Harness
 {
-    public ApplicationLifetime AppLifetime { get; } = new(NullLogger<ApplicationLifetime>.Instance);
-    public RecordingServiceLifetime ServiceLifetime { get; } = new();
-    public ServiceFailure Failure { get; }
+    public RecordingServiceFailure Failure { get; } = new();
 
     public static readonly DateTimeOffset Start = new(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
 
     public FakeTimeProvider Clock { get; } = new(Start);
     public WaitTrackingTimeProvider RunnerClock { get; }
     public RecordingHandler Http { get; }
-    public ActionInvoker Invoker { get; }
+    public IActionInvoker Invoker { get; }
     public ListLogger Log { get; } = new();
 
     public Harness()
@@ -138,7 +148,6 @@ internal sealed class Harness
         // The invoker uses the plain fake clock so its timeout timers don't show up as runner waits.
         Assert.True(Totp.TryCreate(TestSeed.Value, Clock, out var totp, out _));
         Invoker = new ActionInvoker(new HandlerFactory(Http), Clock, totp!);
-        Failure = new ServiceFailure(ServiceLifetime, AppLifetime);
     }
 
     public static Schedule Schedule(string cron, string name = "job", int timeoutSeconds = 30)

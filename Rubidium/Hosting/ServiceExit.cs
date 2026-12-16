@@ -37,8 +37,8 @@ public static class ServiceExit
     /// </summary>
     public static int StopHost(IHost host, int exitCode)
     {
-        // The Rubidium host registers a ServiceFailure; the empty fallback host from WithoutHost doesn't.
-        var failure = host.Services.GetService<ServiceFailure>() ?? new ServiceFailure(
+        // The Rubidium host registers an IServiceFailure; the empty fallback host from WithoutHost doesn't.
+        var failure = host.Services.GetService<IServiceFailure>() ?? new ServiceFailure(
             host.Services.GetRequiredService<IHostLifetime>(), host.Services.GetRequiredService<IHostApplicationLifetime>());
         failure.SetExitCode(exitCode);
         try

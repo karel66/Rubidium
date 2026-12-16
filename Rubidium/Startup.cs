@@ -76,8 +76,10 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
             client.DefaultRequestHeaders.UserAgent.ParseAdd("Rubidium/1.0");
         }).ConfigurePrimaryHttpMessageHandler(ActionInvoker.CreatePrimaryHandler);
         services.AddSingleton<ActionInvoker>();
+        services.AddSingleton<IActionInvoker>(sp => sp.GetRequiredService<ActionInvoker>());
 
         services.AddSingleton<ServiceFailure>();
+        services.AddSingleton<IServiceFailure>(sp => sp.GetRequiredService<ServiceFailure>());
 
         // One runner per enabled schedule; see ScheduleRunner.
         services.AddHostedService<SchedulerService>();

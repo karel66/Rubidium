@@ -13,19 +13,23 @@ public class ActionInvokerTests
 
     private readonly FakeTimeProvider _time = new();
 
-    private ActionInvoker Invoker(StubHandler handler) =>
-        new(new StubFactory(handler), _time, new Totp(Base32.Decode(TestSeed.Value), _time));
+    private IActionInvoker Invoker(StubHandler handler)
+    {
+        Assert.True(Totp.TryCreate(TestSeed.Value, _time, out var totp, out _));
+        return new ActionInvoker(new StubFactory(handler), _time, totp!);
+    }
 
     [Fact]
-    public void Sends_a_totp_code_for_the_current_second_in_the_authorization_header()
+    public async Task Sends_a_totp_code_for_the_current_second_in_the_authorization_header()
     {
+        var ct = TestContext.Current.CancellationToken;
         var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK));
         var invoker = Invoker(handler);
         var key = Base32.Decode(TestSeed.Value);
 
-        invoker.Invoke(Url, JobTimeout, CancellationToken.None);
+        await invoker.InvokeAsync(Url, JobTimeout, ct);
         _time.Advance(TimeSpan.FromSeconds(1));
-        invoker.Invoke(Url, JobTimeout, CancellationToken.None);
+        await invoker.InvokeAsync(Url, JobTimeout, ct);
 
         var seconds = _time.GetUtcNow().ToUnixTimeSeconds();
         Assert.Collection(handler.Requests,
@@ -40,11 +44,11 @@ public class ActionInvokerTests
     }
 
     [Fact]
-    public void Sends_get_to_the_action_url()
+    public async Task Sends_get_to_the_action_url()
     {
         var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.OK));
 
-        var result = Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None);
+        var result = await Invoker(handler).InvokeAsync(Url, JobTimeout, TestContext.Current.CancellationToken);
 
         Assert.True(result.IsSuccess);
         Assert.Equal(HttpStatusCode.OK, result.StatusCode);
@@ -55,7 +59,7 @@ public class ActionInvokerTests
     }
 
     [Fact]
-    public void Duration_is_measured()
+    public async Task Duration_is_measured()
     {
         var handler = new StubHandler((_, _) =>
         {
@@ -63,15 +67,16 @@ public class ActionInvokerTests
             return new HttpResponseMessage(HttpStatusCode.NoContent);
         });
 
-        Assert.Equal(TimeSpan.FromMilliseconds(250), Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None).Duration);
+        var result = await Invoker(handler).InvokeAsync(Url, JobTimeout, TestContext.Current.CancellationToken);
+        Assert.Equal(TimeSpan.FromMilliseconds(250), result.Duration);
     }
 
     [Fact]
-    public void Non_success_status_is_a_failure()
+    public async Task Non_success_status_is_a_failure()
     {
         var handler = new StubHandler((_, _) => new HttpResponseMessage(HttpStatusCode.InternalServerError));
 
-        var result = Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None);
+        var result = await Invoker(handler).InvokeAsync(Url, JobTimeout, TestContext.Current.CancellationToken);
 
         Assert.False(result.IsSuccess);
         Assert.Equal(HttpStatusCode.InternalServerError, result.StatusCode);
@@ -79,13 +84,13 @@ public class ActionInvokerTests
     }
 
     [Fact]
-    public void Connect_timeout_is_an_ordinary_failure_not_a_timeout()
+    public async Task Connect_timeout_is_an_ordinary_failure_not_a_timeout()
     {
         // What SocketsHttpHandler throws when ConnectTimeout elapses.
         var handler = new StubHandler((_, _) =>
             throw new TaskCanceledException("The operation was canceled.", new TimeoutException("A connection could not be established within the configured ConnectTimeout.")));
 
-        var result = Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None);
+        var result = await Invoker(handler).InvokeAsync(Url, JobTimeout, TestContext.Current.CancellationToken);
 
         Assert.False(result.IsSuccess);
         Assert.False(result.TimedOut); // the request was never sent, so it is retried
@@ -93,18 +98,40 @@ public class ActionInvokerTests
     }
 
     [Fact]
+    public async Task Transport_cancellation_other_than_stopping_or_timeout_is_a_retriable_failure()
+    {
+        var handler = new StubHandler((_, _) => throw new TaskCanceledException("Connection aborted."));
+
+        var result = await Invoker(handler).InvokeAsync(Url, JobTimeout, CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        Assert.False(result.TimedOut);
+        Assert.Equal("Connection aborted.", result.Error);
+    }
+
+    [Fact]
+    public async Task Non_http_exception_propagates_to_the_caller()
+    {
+        var handler = new StubHandler((_, _) => throw new InvalidOperationException("bug"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Invoker(handler).InvokeAsync(Url, JobTimeout, CancellationToken.None));
+    }
+
+    [Fact]
     public void The_client_handler_has_the_connect_timeout()
     {
         using var handler = ActionInvoker.CreatePrimaryHandler();
         Assert.Equal(ActionInvoker.ConnectTimeout, handler.ConnectTimeout);
+        Assert.False(handler.AllowAutoRedirect);
     }
 
     [Fact]
-    public void Connection_error_is_a_failure()
+    public async Task Connection_error_is_a_failure()
     {
         var handler = new StubHandler((_, _) => throw new HttpRequestException("No connection could be made."));
 
-        var result = Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None);
+        var result = await Invoker(handler).InvokeAsync(Url, JobTimeout, TestContext.Current.CancellationToken);
 
         Assert.False(result.IsSuccess);
         Assert.Null(result.StatusCode);
@@ -123,7 +150,7 @@ public class ActionInvokerTests
             return null!;
         });
 
-        var invocation = Task.Run(() => Invoker(handler).Invoke(Url, JobTimeout, CancellationToken.None), TestContext.Current.CancellationToken);
+        var invocation = Task.Run(() => Invoker(handler).InvokeAsync(Url, JobTimeout, CancellationToken.None), TestContext.Current.CancellationToken);
         Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         _time.Advance(TimeSpan.FromSeconds(19));
         Assert.False(invocation.IsCompleted); // still waiting just before the schedule's 20-second timeout
@@ -149,7 +176,7 @@ public class ActionInvokerTests
             return null!;
         });
 
-        var invocation = Task.Run(() => Invoker(handler).Invoke(Url, JobTimeout, stopping.Token), TestContext.Current.CancellationToken);
+        var invocation = Task.Run(() => Invoker(handler).InvokeAsync(Url, JobTimeout, stopping.Token), TestContext.Current.CancellationToken);
         Assert.True(started.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
         await stopping.CancelAsync();
 
@@ -160,14 +187,11 @@ public class ActionInvokerTests
     {
         public List<HttpRequestMessage> Requests { get; } = [];
 
-        protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken)
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            return respond(request, cancellationToken);
+            return Task.Run(() => respond(request, cancellationToken), CancellationToken.None);
         }
-
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(Send(request, cancellationToken));
     }
 
     private sealed class StubFactory(HttpMessageHandler handler) : IHttpClientFactory

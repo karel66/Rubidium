@@ -89,15 +89,40 @@ public class ServiceExitTests
     [Fact]
     public void Service_failure_sets_the_code_on_the_service_before_stopping_and_the_first_failure_wins()
     {
-        var h = new Harness();
-        using (h.ServiceLifetime)
-        {
-            h.Failure.StopService(ExitCodes.Error);
-            h.Failure.SetExitCode(ExitCodes.InvalidConfiguration);
+        using var serviceLifetime = new RecordingServiceLifetime();
+        var stopCalled = false;
+        using var cts = new CancellationTokenSource();
+        cts.Token.Register(() => stopCalled = true);
+        IServiceFailure failure = new ServiceFailure(serviceLifetime, new StubHostApplicationLifetime(cts));
 
-            Assert.Equal(ExitCodes.Error, h.Failure.ExitCode);
-            Assert.Equal(ExitCodes.Error, h.ServiceLifetime.ExitCode);
-            Assert.True(h.AppLifetime.ApplicationStopping.IsCancellationRequested);
+        failure.SetExitCode(ExitCodes.Success); // 0 is ignored and does not block the real failure code
+        failure.StopService(ExitCodes.Error);
+        failure.SetExitCode(ExitCodes.InvalidConfiguration);
+
+        Assert.Equal(ExitCodes.Error, failure.ExitCode);
+        Assert.Equal(ExitCodes.Error, serviceLifetime.ExitCode);
+        Assert.True(stopCalled);
+    }
+
+    private sealed class StubHostApplicationLifetime(CancellationTokenSource stopping) : IHostApplicationLifetime
+    {
+        public CancellationToken ApplicationStarted => CancellationToken.None;
+        public CancellationToken ApplicationStopping => stopping.Token;
+        public CancellationToken ApplicationStopped => CancellationToken.None;
+        public void StopApplication() => stopping.Cancel();
+    }
+
+    /// <summary>Stands in for WindowsServiceLifetime: a ServiceBase that records the stop instead of telling the SCM.</summary>
+    private sealed class RecordingServiceLifetime : System.ServiceProcess.ServiceBase, IHostLifetime
+    {
+        public bool StopRequested { get; private set; }
+
+        public Task WaitForStartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task StopAsync(CancellationToken cancellationToken)
+        {
+            StopRequested = true;
+            return Task.CompletedTask;
         }
     }
 

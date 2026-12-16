@@ -9,9 +9,9 @@ namespace Rubidium.Scheduling;
 /// </summary>
 public sealed class SchedulerService(
     ScheduleSet schedules,
-    ActionInvoker invoker,
+    IActionInvoker invoker,
     TimeProvider timeProvider,
-    ServiceFailure failure,
+    IServiceFailure failure,
     ILoggerFactory loggerFactory,
     ILogger<SchedulerService> logger) : IHostedService, IDisposable
 {

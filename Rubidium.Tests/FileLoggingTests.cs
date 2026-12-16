@@ -2,6 +2,7 @@ using Microsoft.Extensions.Configuration;
 using Rubidium.Hosting;
 using Rubidium.Logging;
 using Rubidium.Options;
+using Rubidium.Tests.Support;
 
 namespace Rubidium.Tests;
 
@@ -95,7 +96,7 @@ public sealed class FileLoggingTests : IDisposable
         var configuration = new Microsoft.Extensions.Configuration.ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["Rubidium:Logging:MinimumLevel"] = "Info", ["Rubidium:Logging:Directory"] = _root })
             .Build();
-        var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = "Production" };
+        var environment = new StubHostEnvironment("Production", _root);
         var startup = new Startup(configuration, environment, _root);
 
         var ex = Assert.Throws<InvalidConfigurationException>(() => startup.ConfigureLogging(new Microsoft.Extensions.DependencyInjection.ServiceCollection()));

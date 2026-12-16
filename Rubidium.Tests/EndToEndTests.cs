@@ -193,7 +193,35 @@ public sealed class EndToEndTests : IDisposable
         while (handler is DelegatingHandler { InnerHandler: { } inner })
             handler = inner; // past the factory's logging and lifetime handlers to the primary one
 
-        Assert.Equal(ActionInvoker.ConnectTimeout, Assert.IsType<SocketsHttpHandler>(handler).ConnectTimeout);
+        var socketsHandler = Assert.IsType<SocketsHttpHandler>(handler);
+        Assert.Equal(ActionInvoker.ConnectTimeout, socketsHandler.ConnectTimeout);
+        Assert.False(socketsHandler.AllowAutoRedirect);
+    }
+
+    [Fact]
+    public async Task Redirects_are_not_followed_and_fail_with_the_redirect_status()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var server = new TestWebServer();
+        using (var host = BuildHost(new()
+        {
+            ["Rubidium:Schedules:0:Name"] = "redir",
+            ["Rubidium:Schedules:0:Cron"] = "* * * * * *",
+            ["Rubidium:Schedules:0:Url"] = server.Url("redirect/ok").ToString(),
+        }))
+        {
+            await host.StartAsync(ct);
+
+            Assert.True(server.Requests.TryTake(out var request, 5000, ct));
+            Assert.Equal("/redirect/ok", request.Path);
+            Assert.False(server.Requests.TryTake(out var second, 300, ct) && second.Path == "/ok");
+
+            await host.StopAsync(ct);
+        }
+
+        var log = ReadLog();
+        Assert.Contains("HTTP 302 Found", log);
+        Assert.DoesNotContain("/ok -> 200", log);
     }
 
     [Fact]

@@ -4,12 +4,13 @@ using Rubidium.Authentication;
 namespace Rubidium.Http;
 
 /// <summary>
-/// Calls an action URL with GET, synchronously, on the calling thread.
-/// A 2xx status is success; anything else, a timeout or a connection error is a failure. Never throws for
-/// HTTP problems; throws <see cref="OperationCanceledException"/> only when <c>stopping</c> is cancelled.
+/// Calls an action URL with GET asynchronously.
+/// A 2xx status is success; anything else (including 3xx redirects, which are never followed so Authorization is never
+/// dropped), a timeout or a connection error is a failure. Never throws for HTTP/transport problems; throws
+/// <see cref="OperationCanceledException"/> when <c>stopping</c> is cancelled, and lets unexpected non-HTTP bugs propagate.
 /// Each request carries "Authorization: TOTP &lt;code&gt;", generated just before it is sent.
 /// </summary>
-public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProvider timeProvider, Totp totp)
+public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProvider timeProvider, Totp totp) : IActionInvoker
 {
     public const string HttpClientName = "Rubidium";
     public const string AuthorizationScheme = "TOTP";
@@ -39,14 +40,15 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
 
     /// <summary>
     /// The handler behind the "Rubidium" client. A short connect timeout makes an unreachable server a retried
-    /// failure instead of a timeout, which isn't retried.
+    /// failure instead of a timeout, and disabling auto-redirect ensures Authorization: TOTP is never silently stripped.
     /// </summary>
-    public static SocketsHttpHandler CreatePrimaryHandler() => new() { ConnectTimeout = ConnectTimeout };
+    public static SocketsHttpHandler CreatePrimaryHandler() =>
+        new() { ConnectTimeout = ConnectTimeout, AllowAutoRedirect = false };
 
     /// <param name="url">The action URL.</param>
     /// <param name="timeout">How long the call may take to return its response headers.</param>
     /// <param name="stopping">Cancelled when the service stops.</param>
-    public InvocationResult Invoke(Uri url, TimeSpan timeout, CancellationToken stopping)
+    public async Task<InvocationResult> InvokeAsync(Uri url, TimeSpan timeout, CancellationToken stopping)
     {
         var started = timeProvider.GetTimestamp();
         using var timeoutSource = new CancellationTokenSource(timeout, timeProvider);
@@ -59,7 +61,8 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
             // A code is valid for one second only, so it is made as late as possible.
             request.Headers.Authorization = new AuthenticationHeaderValue(AuthorizationScheme, totp.Current());
             // Only the status matters, so the body is never read.
-            using var response = client.Send(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token)
+                .ConfigureAwait(false);
 
             var elapsed = timeProvider.GetElapsedTime(started);
             return response.IsSuccessStatusCode
@@ -80,6 +83,10 @@ public sealed class ActionInvoker(IHttpClientFactory httpClientFactory, TimeProv
             // SocketsHttpHandler's ConnectTimeout: the request was never sent, so this is an ordinary failure.
             return new InvocationResult(false, null, timeProvider.GetElapsedTime(started),
                 $"Could not connect within {ConnectTimeout.TotalSeconds:0.#} s");
+        }
+        catch (OperationCanceledException ex)
+        {
+            return new InvocationResult(false, null, timeProvider.GetElapsedTime(started), ex.Message);
         }
         catch (HttpRequestException ex)
         {
