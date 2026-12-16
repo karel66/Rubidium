@@ -45,8 +45,8 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
         catch (InvalidOperationException ex)
         {
             // There is no log file yet, so say exactly which section is wrong.
-            throw new InvalidConfigurationException(
-                $"The {FileLoggingOptions.SectionPath} settings are invalid, so no log file could be started: {ex.Message} {ex.InnerException?.Message}".TrimEnd(), ex);
+            throw new OptionsValidationException(FileLoggingOptions.SectionPath, typeof(FileLoggingOptions),
+                [$"The {FileLoggingOptions.SectionPath} settings are invalid, so no log file could be started: {ex.Message} {ex.InnerException?.Message}".TrimEnd()]);
         }
         var logger = FileLogging.CreateLogger(options, baseDirectory, writeToConsole: Environment.IsDevelopment());
         services.AddLogging(logging => logging.ClearProviders());

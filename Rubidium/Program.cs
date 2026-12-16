@@ -53,11 +53,6 @@ public static class Program
                         string.Concat(ex.Failures.Select(f => System.Environment.NewLine + "  - " + f)));
                     return ServiceExit.StopHost(host, ExitCodes.InvalidConfiguration);
                 }
-                catch (InvalidConfigurationException ex)
-                {
-                    logger.LogCritical("Rubidium did not start because the configuration is invalid: {Message}", ex.Message);
-                    return ServiceExit.StopHost(host, ExitCodes.InvalidConfiguration);
-                }
                 catch (Exception ex)
                 {
                     logger.LogCritical(ex, "Rubidium did not start because of an error.");

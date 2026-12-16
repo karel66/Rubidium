@@ -269,7 +269,7 @@ public class OptionsTests
         var values = OneSchedule();
         values["Rubidium:Schedules:0:TimoutSeconds"] = "60";
 
-        var ex = Assert.Throws<Rubidium.Hosting.InvalidConfigurationException>(() => Bind(values));
+        var ex = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => Bind(values));
         Assert.Contains("TimoutSeconds", ex.Message);
     }
 

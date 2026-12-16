@@ -127,7 +127,7 @@ public sealed class EndToEndTests : IDisposable
     {
         using var host = BuildHost(new() { [key] = value });
 
-        var ex = await Assert.ThrowsAsync<InvalidConfigurationException>(() =>
+        var ex = await Assert.ThrowsAsync<OptionsValidationException>(() =>
             host.StartAsync(TestContext.Current.CancellationToken));
         Assert.Equal(ExitCodes.InvalidConfiguration, ExitCodes.For(ex));
     }

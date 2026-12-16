@@ -19,7 +19,7 @@ public static class ExitCodes
     public const int Error = 1064;
 
     public static int For(Exception ex) =>
-        ex is OptionsValidationException or InvalidConfigurationException or InvalidDataException ? InvalidConfiguration : Error;
+        ex is OptionsValidationException or InvalidDataException ? InvalidConfiguration : Error;
 }
 
 /// <summary>

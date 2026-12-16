@@ -82,7 +82,6 @@ public class ServiceExitTests
     {
         Assert.Equal(13, ExitCodes.For(new OptionsValidationException("Rubidium", typeof(object), ["bad"])));
         Assert.Equal(13, ExitCodes.For(new InvalidDataException("Failed to load configuration from file 'appsettings.json'.")));
-        Assert.Equal(13, ExitCodes.For(new InvalidConfigurationException("Rubidium:Logging:RetainedFileCount must be at least 1.")));
         Assert.Equal(1064, ExitCodes.For(new InvalidOperationException("Log folder can't be written.")));
     }
 

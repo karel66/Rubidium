@@ -99,7 +99,7 @@ public sealed class FileLoggingTests : IDisposable
         var environment = new StubHostEnvironment("Production", _root);
         var startup = new Startup(configuration, environment, _root);
 
-        var ex = Assert.Throws<InvalidConfigurationException>(() => startup.ConfigureLogging(new Microsoft.Extensions.DependencyInjection.ServiceCollection()));
+        var ex = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => startup.ConfigureLogging(new Microsoft.Extensions.DependencyInjection.ServiceCollection()));
 
         Assert.StartsWith("The Rubidium:Logging settings are invalid, so no log file could be started:", ex.Message);
         Assert.Contains("MinimumLevel", ex.Message);
@@ -109,7 +109,7 @@ public sealed class FileLoggingTests : IDisposable
     [Fact]
     public void Invalid_settings_throw()
     {
-        var ex = Assert.Throws<InvalidConfigurationException>(() =>
+        var ex = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() =>
             FileLogging.CreateLogger(new FileLoggingOptions { Directory = _root, RetainedFileCount = 0 }, _root, writeToConsole: false));
 
         Assert.Contains("RetainedFileCount", ex.Message);
