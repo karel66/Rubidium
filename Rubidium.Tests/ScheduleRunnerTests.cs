@@ -21,14 +21,14 @@ public sealed class ScheduleRunnerTests : IDisposable
     public void Dispose()
     {
         _stopping.Cancel();
-        Assert.True(_runner?.Join(TimeSpan.FromSeconds(5)) ?? true, "The runner thread did not stop.");
+        Assert.True(_runner?.Completion.Wait(TimeSpan.FromSeconds(5)) ?? true, "The runner did not stop.");
         _stopping.Dispose();
     }
 
     private IEnumerable<LogEntry> Logs(LogLevel level) => _h.Log.Entries.Where(e => e.Level == level);
 
     [Fact]
-    public void Calls_the_url_at_each_occurrence_on_its_own_thread()
+    public void Calls_the_url_at_each_occurrence()
     {
         Start("*/10 * * * * *");
 
@@ -40,7 +40,6 @@ public sealed class ScheduleRunnerTests : IDisposable
         Assert.Equal(Harness.Start.AddSeconds(10), first.At);
         Assert.Equal(Harness.Start.AddSeconds(20), second.At);
         Assert.Equal(new Uri("http://app.local/job"), first.Url);
-        Assert.Equal("Rubidium:job", first.ThreadName);
     }
 
     [Fact]
@@ -307,68 +306,53 @@ public sealed class ScheduleRunnerTests : IDisposable
     }
 
     [Fact]
-    public void An_unexpected_error_is_retried_too()
+    public async Task An_unexpected_exception_from_the_invoker_ends_the_runner_and_calls_onFatal()
     {
-        var calls = 0;
-        _h.Http.Respond = (_, _) => ++calls == 1 ? throw new InvalidOperationException("boom") : new HttpResponseMessage(HttpStatusCode.OK);
-        Start("0 */5 * * * *");
+        Exception? fatal = null;
+        _h.Http.Respond = (_, _) => throw new InvalidOperationException("boom");
+        _runner = _h.Runner(Harness.Schedule("*/10 * * * * *"), onFatal: ex => fatal = ex);
+        _runner.Start(_stopping.Token);
 
-        WaitForFirstRunAtFivePast();
-        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.CompleteNextWait());
-        _h.RunnerClock.NextWait();
+        _h.RunnerClock.CompleteNextWait();
+        await _runner.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
-        var error = Assert.Single(Logs(LogLevel.Error));
-        Assert.Equal("boom", error.Exception?.Message);
-        Assert.EndsWith("Unexpected error: boom; retrying at 2026-12-08 12:06:00 +00:00", error.Message);
-        Assert.Contains(Logs(LogLevel.Information), e => e.Message.Contains("-> 200 in 0 ms on attempt 2"));
+        Assert.False(_runner.IsRunning);
+        Assert.Equal("boom", Assert.IsType<InvalidOperationException>(fatal).Message);
+        var critical = Assert.Single(Logs(LogLevel.Critical));
+        Assert.Equal("boom", critical.Exception?.Message);
+        Assert.Equal("[job] Stopped because of an unexpected error; stopping the service.", critical.Message);
     }
 
     [Fact]
-    public void Stopping_ends_a_retry_wait()
+    public async Task Stopping_ends_a_retry_wait()
     {
         _h.Http.Respond = (_, _) => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         var runner = Start("0 */5 * * * *");
         WaitForFirstRunAtFivePast();
         Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.NextWait());
 
-        _stopping.Cancel();
+        await _stopping.CancelAsync();
 
-        Assert.True(runner.Join(TimeSpan.FromSeconds(5)));
+        await runner.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Single(_h.Http.Requests);
         Assert.Contains(Logs(LogLevel.Information), e => e.Message == "[job] Stopped.");
     }
 
     [Fact]
-    public void Unexpected_exceptions_do_not_end_the_thread()
-    {
-        var calls = 0;
-        _h.Http.Respond = (_, _) => ++calls == 1 ? throw new InvalidOperationException("boom") : new HttpResponseMessage(HttpStatusCode.OK);
-        var runner = Start("*/10 * * * * *");
-
-        _h.RunnerClock.CompleteNextWait();
-        _h.RunnerClock.CompleteNextWait();
-        _h.RunnerClock.NextWait();
-
-        Assert.True(runner.IsRunning);
-        Assert.Equal(2, calls);
-        Assert.Contains(Logs(LogLevel.Error), e => e.Exception?.Message == "boom" || e.Message.Contains("boom"));
-    }
-
-    [Fact]
-    public void Stopping_wakes_a_waiting_thread()
+    public async Task Stopping_wakes_a_waiting_thread()
     {
         var runner = Start("0 2 * * *");
         _h.RunnerClock.NextWait();
 
-        _stopping.Cancel();
+        await _stopping.CancelAsync();
 
-        Assert.True(runner.Join(TimeSpan.FromSeconds(5)));
+        await runner.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Empty(_h.Http.Requests);
         Assert.Contains(Logs(LogLevel.Information), e => e.Message == "[job] Stopped.");
     }
 
     [Fact]
-    public void Stopping_cancels_a_request_in_flight()
+    public async Task Stopping_cancels_a_request_in_flight()
     {
         using var inFlight = new ManualResetEventSlim();
         _h.Http.Respond = (_, token) =>
@@ -382,18 +366,18 @@ public sealed class ScheduleRunnerTests : IDisposable
         _h.RunnerClock.CompleteNextWait();
         Assert.True(inFlight.Wait(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
 
-        _stopping.Cancel();
+        await _stopping.CancelAsync();
 
-        Assert.True(runner.Join(TimeSpan.FromSeconds(5)));
+        await runner.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Contains(Logs(LogLevel.Information), e => e.Message == "[job] Request cancelled because the service is stopping.");
     }
 
     [Fact]
-    public void A_schedule_with_no_future_occurrence_ends_with_a_warning()
+    public async Task A_schedule_with_no_future_occurrence_ends_with_a_warning()
     {
         var runner = Start("0 0 30 2 *"); // 30 February never comes
 
-        Assert.True(runner.Join(TimeSpan.FromSeconds(5)));
+        await runner.Completion.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
         Assert.Contains(Logs(LogLevel.Warning), e => e.Message.Contains("has no future occurrences"));
     }
 }

@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Net;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Rubidium.Http;
 using Rubidium.Scheduling;
 using Rubidium.Tests.Support;
 
@@ -8,25 +11,43 @@ namespace Rubidium.Tests;
 public class SchedulerServiceTests
 {
     [Fact]
-    public async Task Starts_a_thread_per_enabled_schedule_and_stops_them_all()
+    public async Task Runs_schedules_independently_so_a_slow_schedule_never_delays_another()
     {
+        var ct = TestContext.Current.CancellationToken;
         var h = new Harness();
+        using var aInFlight = new ManualResetEventSlim();
+        h.Http.Respond = (req, token) =>
+        {
+            if (req.RequestUri!.AbsolutePath == "/a")
+            {
+                aInFlight.Set();
+                token.WaitHandle.WaitOne();
+                token.ThrowIfCancellationRequested();
+            }
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        };
+
         var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a"), Harness.Schedule("*/10 * * * * *", "b")], DisabledCount: 1);
         using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
         using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, h.Failure, loggers, NullLogger<SchedulerService>.Instance);
-        var ct = TestContext.Current.CancellationToken;
 
         await service.StartAsync(ct);
 
         Assert.Equal(["a", "b"], service.Runners.Select(r => r.Schedule.Name));
         Assert.All(service.Runners, r => Assert.True(r.IsRunning));
 
-        // Both runners wait for the same occurrence; letting it pass fires both, each on its own thread.
+        // First occurrence at :10 fires both; "a" stays in flight while "b" finishes and waits for :20.
         Assert.Equal(TimeSpan.FromSeconds(10), h.RunnerClock.NextWait());
         Assert.Equal(TimeSpan.FromSeconds(10), h.RunnerClock.NextWait());
         h.Clock.Advance(TimeSpan.FromSeconds(10));
-        var requests = new[] { h.Http.NextRequest(), h.Http.NextRequest() };
-        Assert.Equal(["Rubidium:a", "Rubidium:b"], requests.Select(r => r.ThreadName).Order());
+        _ = h.Http.NextRequest();
+        _ = h.Http.NextRequest();
+        Assert.True(aInFlight.Wait(TimeSpan.FromSeconds(5), ct));
+        Assert.Equal(TimeSpan.FromSeconds(10), h.RunnerClock.NextWait()); // "b" is already waiting for :20
+
+        // Advancing another 10 s fires "b" a second time even though "a" is still blocked on its first call.
+        h.Clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Equal("/b", h.Http.NextRequest().Url.AbsolutePath);
 
         await service.StopAsync(ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
 
@@ -53,16 +74,17 @@ public class SchedulerServiceTests
     }
 
     [Fact]
-    public async Task An_unexpected_error_in_a_runner_thread_stops_the_service_with_an_error_code()
+    public async Task An_unexpected_error_in_a_runner_stops_the_service_with_an_error_code()
     {
         var h = new Harness();
+        h.Http.Respond = (_, _) => throw new InvalidOperationException("boom");
         var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a")], DisabledCount: 0);
-        // Fails outside the guarded run: the first log line of the thread throws.
-        using var loggers = LoggerFactory.Create(b => b.AddProvider(new ThrowingLogger("Started:")));
+        using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
         using var service = new SchedulerService(schedules, h.Invoker, h.RunnerClock, h.Failure, loggers, NullLogger<SchedulerService>.Instance);
         var ct = TestContext.Current.CancellationToken;
 
         await service.StartAsync(ct);
+        h.RunnerClock.CompleteNextWait();
 
         Assert.True(h.Failure.Stopped.Wait(TimeSpan.FromSeconds(5), ct), "The service was not stopped.");
         Assert.Equal(Hosting.ExitCodes.Error, h.Failure.ExitCode);
@@ -70,24 +92,49 @@ public class SchedulerServiceTests
         Assert.False(Assert.Single(service.Runners).IsRunning);
     }
 
-    /// <summary>Throws for messages containing <paramref name="trigger"/>; records everything else.</summary>
-    private sealed class ThrowingLogger(string trigger) : ILogger, ILoggerProvider
+    [Fact]
+    public async Task StopAsync_returns_promptly_at_shutdown_timeout_and_warns_for_every_stuck_schedule()
     {
-        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        var ct = TestContext.Current.CancellationToken;
+        var h = new Harness();
+        var stuck = new StuckInvoker(expectedCalls: 2);
+        var schedules = new ScheduleSet([Harness.Schedule("*/10 * * * * *", "a"), Harness.Schedule("*/10 * * * * *", "b")], DisabledCount: 0);
+        using var loggers = LoggerFactory.Create(b => b.AddProvider(h.Log));
+        using var service = new SchedulerService(schedules, stuck, h.RunnerClock, h.Failure, loggers, loggers.CreateLogger<SchedulerService>());
 
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
+        await service.StartAsync(ct);
+        Assert.Equal(TimeSpan.FromSeconds(10), h.RunnerClock.NextWait());
+        Assert.Equal(TimeSpan.FromSeconds(10), h.RunnerClock.NextWait());
+        h.Clock.Advance(TimeSpan.FromSeconds(10));
+        await stuck.AllEntered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
 
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            var message = formatter(state, exception);
-            if (message.Contains(trigger))
-                throw new InvalidOperationException("Logger failed.");
-            lock (Entries)
-                Entries.Add((logLevel, message));
-        }
+        using var shutdownTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(50));
+        var sw = Stopwatch.StartNew();
+        await service.StopAsync(shutdownTimeout.Token);
+        sw.Stop();
 
-        public ILogger CreateLogger(string categoryName) => this;
-        public void Dispose() { }
+        Assert.True(sw.Elapsed < TimeSpan.FromMilliseconds(500), $"StopAsync took {sw.ElapsedTotalMilliseconds()} ms.");
+        Assert.Contains(h.Log.Entries, e => e.Level == LogLevel.Warning && e.Message == "[a] Schedule did not stop before the shutdown timeout.");
+        Assert.Contains(h.Log.Entries, e => e.Level == LogLevel.Warning && e.Message == "[b] Schedule did not stop before the shutdown timeout.");
     }
+
+    private sealed class StuckInvoker(int expectedCalls) : IActionInvoker
+    {
+        private int _entered;
+        private readonly TaskCompletionSource<InvocationResult> _never = new();
+
+        public TaskCompletionSource AllEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<InvocationResult> InvokeAsync(Uri url, TimeSpan timeout, CancellationToken stopping)
+        {
+            if (Interlocked.Increment(ref _entered) == expectedCalls)
+                AllEntered.TrySetResult();
+            return _never.Task; // ignores cancellation to simulate a hung handler
+        }
+    }
+}
+
+file static class StopwatchExtensions
+{
+    public static long ElapsedTotalMilliseconds(this Stopwatch sw) => (long)sw.Elapsed.TotalMilliseconds;
 }

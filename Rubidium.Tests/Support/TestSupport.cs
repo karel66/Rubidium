@@ -50,9 +50,9 @@ internal sealed class WaitTrackingTimeProvider(FakeTimeProvider inner) : TimePro
     }
 }
 
-internal sealed record RecordedRequest(Uri Url, DateTimeOffset At, string? ThreadName);
+internal sealed record RecordedRequest(Uri Url, DateTimeOffset At);
 
-/// <summary>HTTP handler that records each call (time from the fake clock, calling thread) and returns 200 by default.</summary>
+/// <summary>HTTP handler that records each call (with its time from the fake clock) and returns 200 by default.</summary>
 internal sealed class RecordingHandler(TimeProvider time) : HttpMessageHandler
 {
     public BlockingCollection<RecordedRequest> Requests { get; } = [];
@@ -65,7 +65,7 @@ internal sealed class RecordingHandler(TimeProvider time) : HttpMessageHandler
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
-        Requests.Add(new RecordedRequest(request.RequestUri!, time.GetUtcNow(), Thread.CurrentThread.Name));
+        Requests.Add(new RecordedRequest(request.RequestUri!, time.GetUtcNow()));
         return Task.Run(() => Respond(request, cancellationToken), CancellationToken.None);
     }
 }
@@ -157,5 +157,6 @@ internal sealed class Harness
             TimeSpan.FromSeconds(timeoutSeconds));
     }
 
-    public ScheduleRunner Runner(Schedule schedule) => new(schedule, Invoker, RunnerClock, Log);
+    public ScheduleRunner Runner(Schedule schedule, Action<Exception>? onFatal = null) =>
+        new(schedule, Invoker, RunnerClock, Log, onFatal);
 }

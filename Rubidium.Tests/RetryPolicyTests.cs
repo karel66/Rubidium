@@ -33,8 +33,4 @@ public class RetryPolicyTests
     [Fact]
     public void A_retry_leaving_less_than_the_margin_is_not_made() =>
         Assert.Null(RetryPolicy.RetryAt(Failure, Now, LastNextWithRoom - TimeSpan.FromTicks(1), Timeout));
-
-    [Fact]
-    public void An_unexpected_error_is_retried() =>
-        Assert.Equal(Now + TimeSpan.FromMinutes(1), RetryPolicy.RetryAt(null, Now, null, Timeout));
 }

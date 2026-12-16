@@ -3,45 +3,39 @@ using Rubidium.Http;
 namespace Rubidium.Scheduling;
 
 /// <summary>
-/// Runs one schedule on its own dedicated thread: wait for the next occurrence, call the action URL, repeat.
+/// Runs one schedule in its own isolated async loop: wait for the next occurrence, call the action URL, repeat.
 /// Because the loop is sequential, runs of the same schedule never overlap. If a run lasts past later
 /// occurrences, those are skipped (logged as a warning), not caught up.
-/// A failed call is retried as <see cref="RetryPolicy"/> says; it never ends the schedule. Any other error ends the thread: it is logged as
-/// Critical and reported through <c>onFatal</c>, instead of escaping the thread and crashing the process.
+/// A failed HTTP/network call is retried as <see cref="RetryPolicy"/> says; it never ends the schedule. Any unexpected
+/// internal exception ends the loop: it is logged as Critical and reported through <c>onFatal</c> to stop the service.
 /// </summary>
 public sealed class ScheduleRunner(
     Schedule schedule, IActionInvoker invoker, TimeProvider timeProvider, ILogger logger, Action<Exception>? onFatal = null)
 {
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss zzz";
 
-    private Thread? _thread;
+    private Task? _task;
 
     public Schedule Schedule => schedule;
 
-    public bool IsRunning => _thread?.IsAlive ?? false;
+    public Task Completion => _task ?? Task.CompletedTask;
+
+    public bool IsRunning => _task is { IsCompleted: false };
 
     public void Start(CancellationToken stopping)
     {
-        if (_thread is not null)
+        if (_task is not null)
             throw new InvalidOperationException($"Schedule '{schedule.Name}' is already started.");
 
-        _thread = new Thread(() => RunGuarded(stopping))
-        {
-            Name = $"Rubidium:{schedule.Name}",
-            IsBackground = true, // never keeps the process alive on its own
-        };
-        _thread.Start();
+        _task = Task.Run(() => RunGuardedAsync(stopping), CancellationToken.None);
     }
 
-    /// <summary>Waits for the thread to end; true if it ended (or never started) within <paramref name="timeout"/>.</summary>
-    public bool Join(TimeSpan timeout) => _thread?.Join(timeout) ?? true;
-
-    /// <summary>An exception escaping a thread would crash the whole process, so nothing may leave this method.</summary>
-    private void RunGuarded(CancellationToken stopping)
+    /// <summary>Nothing escapes the background task unobserved: unexpected bugs log Critical and stop the service.</summary>
+    private async Task RunGuardedAsync(CancellationToken stopping)
     {
         try
         {
-            Run(stopping);
+            await RunAsync(stopping).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -57,15 +51,15 @@ public sealed class ScheduleRunner(
         }
     }
 
-    private void Run(CancellationToken stopping)
+    private async Task RunAsync(CancellationToken stopping)
     {
         var next = schedule.GetNextOccurrence(timeProvider.GetUtcNow());
         logger.LogInformation("[{Schedule}] Started: {Cron} -> GET {Url}, time zone {TimeZone}, timeout {Timeout} s; next run {Next}",
             schedule.Name, schedule.CronText, schedule.LogUrl, schedule.TimeZone.Id, schedule.Timeout.TotalSeconds, Format(next));
 
-        while (next is not null && Waiting.Until(timeProvider, next.Value, stopping))
+        while (next is not null && await Waiting.UntilAsync(timeProvider, next.Value, stopping).ConfigureAwait(false))
         {
-            next = RunOccurrence(next.Value, stopping);
+            next = await RunOccurrenceAsync(next.Value, stopping).ConfigureAwait(false);
             if (stopping.IsCancellationRequested)
                 break;
         }
@@ -81,35 +75,28 @@ public sealed class ScheduleRunner(
     /// Calls the URL for the occurrence due at <paramref name="ran"/>, with retries as <see cref="RetryPolicy"/> says.
     /// Returns the next occurrence; returns at once if the service is stopping.
     /// </summary>
-    private DateTimeOffset? RunOccurrence(DateTimeOffset ran, CancellationToken stopping)
+    private async Task<DateTimeOffset?> RunOccurrenceAsync(DateTimeOffset ran, CancellationToken stopping)
     {
         for (var attempt = 1; ; attempt++)
         {
             var attemptStarted = timeProvider.GetUtcNow();
-            var attemptTimestamp = timeProvider.GetTimestamp(); // monotonic, for the duration
-            InvocationResult? result = null;
-            Exception? unexpected = null;
+            InvocationResult result;
             try
             {
-                result = invoker.InvokeAsync(schedule.Url, schedule.Timeout, stopping).GetAwaiter().GetResult();
+                result = await invoker.InvokeAsync(schedule.Url, schedule.Timeout, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stopping.IsCancellationRequested)
             {
                 logger.LogInformation("[{Schedule}] Request cancelled because the service is stopping.", schedule.Name);
                 return null;
             }
-            catch (Exception ex)
-            {
-                // Not an HTTP failure (those come back as a result), but treated like one: log and retry.
-                unexpected = ex;
-            }
 
             var now = timeProvider.GetUtcNow();
             var next = NextAfter(ran, now);
-            var duration = result?.Duration ?? timeProvider.GetElapsedTime(attemptTimestamp);
+            var duration = result.Duration;
             var onAttempt = attempt > 1 ? $" on attempt {attempt}" : "";
 
-            if (result is { IsSuccess: true })
+            if (result.IsSuccess)
             {
                 logger.LogInformation("[{Schedule}] GET {Url} -> {Status} in {Duration} ms{OnAttempt}; next run {Next}",
                     schedule.Name, schedule.LogUrl, (int)result.StatusCode!, Milliseconds(duration), onAttempt, Format(next));
@@ -117,17 +104,16 @@ public sealed class ScheduleRunner(
                 return next;
             }
 
-            var error = unexpected is null ? result!.Error : $"Unexpected error: {unexpected.Message}";
             if (RetryPolicy.RetryAt(result, now, next, schedule.Timeout) is { } retryAt)
             {
-                LogFailure(unexpected, duration, onAttempt, error, "retrying at " + Format(retryAt));
-                if (!Waiting.Until(timeProvider, retryAt, stopping))
+                LogFailure(duration, onAttempt, result.Error, "retrying at " + Format(retryAt));
+                if (!await Waiting.UntilAsync(timeProvider, retryAt, stopping).ConfigureAwait(false))
                     return null;
                 continue;
             }
 
-            LogFailure(unexpected, duration, onAttempt, error,
-                (result is { TimedOut: true } ? "not retried, as it may still be running; " : "") + "next run " + Format(next));
+            LogFailure(duration, onAttempt, result.Error,
+                (result.TimedOut ? "not retried, as it may still be running; " : "") + "next run " + Format(next));
             WarnIfSkipped(ran, attemptStarted, duration, now);
             return next;
         }
@@ -151,8 +137,8 @@ public sealed class ScheduleRunner(
     }
 
     /// <summary>One line for every failed attempt; <paramref name="then"/> says what happens next.</summary>
-    private void LogFailure(Exception? unexpected, TimeSpan duration, string onAttempt, string? error, string then) =>
-        logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; {Then}",
+    private void LogFailure(TimeSpan duration, string onAttempt, string? error, string then) =>
+        logger.LogError("[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; {Then}",
             schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, then);
 
     /// <summary>

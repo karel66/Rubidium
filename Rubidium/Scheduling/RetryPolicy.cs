@@ -21,13 +21,14 @@ public static class RetryPolicy
     /// <summary>
     /// The time to retry at, or null for no retry (success, timeout, or no room before <paramref name="next"/>).
     /// </summary>
-    /// <param name="result">The call's result; null if it threw an unexpected exception, which counts as a failure.</param>
+    /// <param name="result">The call's result.</param>
     /// <param name="now">When the call ended.</param>
     /// <param name="next">The next scheduled run; null if there is none.</param>
     /// <param name="timeout">How long the retry may take.</param>
-    public static DateTimeOffset? RetryAt(InvocationResult? result, DateTimeOffset now, DateTimeOffset? next, TimeSpan timeout)
+    public static DateTimeOffset? RetryAt(InvocationResult result, DateTimeOffset now, DateTimeOffset? next, TimeSpan timeout)
     {
-        if (result is { IsSuccess: true } or { TimedOut: true })
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.IsSuccess || result.TimedOut)
             return null;
 
         var retryAt = now + Interval;

@@ -3,7 +3,7 @@
 A Windows service that calls URLs on a schedule. Each schedule pairs a crontab expression with an action URL;
 at every occurrence Rubidium sends an HTTP `GET` to the URL and logs the result to a file.
 
-- Each schedule runs on its own thread, so a slow or failing URL never delays the others.
+- Each schedule runs in its own isolated async loop, so a slow or failing URL never delays the others.
 - Runs of the same schedule never overlap. If a run lasts past later occurrences, those are skipped (with a
   warning in the log), not caught up afterwards. Occurrences missed while the service was stopped are not run.
 - A `2xx` response is success. Any other status, a timeout (30 seconds unless configured) or a connection
@@ -23,7 +23,8 @@ Settings are in the `Rubidium` section of two files, read in this order:
 
 A setting in the server file overrides the same setting in `appsettings.json`; settings it leaves out keep their
 shipped value. Environment variables (`Rubidium__Seed`) and command-line arguments (`--Rubidium:Seed=...`)
-override both. Changes take effect when the service is restarted. The repository has a template in
+override both. Unknown or misspelled settings under `Rubidium` stop the service at startup (exit code 13) rather
+than being silently ignored. Changes take effect when the service is restarted. The repository has a template in
 `config\appsettings.json`, which `dotnet run` also picks up during development.
 
 Lists such as `Schedules` merge by position, not by name: the first schedule in the server file overrides the
@@ -92,7 +93,7 @@ well below the schedule's interval too: a call that runs past the next occurrenc
 
 The `Started:` line logged for each schedule shows the timeout it uses.
 
-A failed call (non-`2xx` status, connection error, unexpected error) is retried **every minute**, counted from
+A failed call (non-`2xx` status, including `3xx` redirects, or a connection error) is retried **every minute**, counted from
 when the failed attempt ended, until one succeeds. A retry is only made if it can finish, even by timing out,
 with 5 seconds to spare before the schedule's next run. With the default 30-second timeout, the failed attempt
 must end at least 1 minute 35 seconds before the next run, and the retry then starts at least 35 seconds before
@@ -148,8 +149,9 @@ $a = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; $b = [byte[]]::new(32); [Security.Crypt
 ```
 
 The seed is a secret: anyone who has it can make valid codes. Limit read access to the server settings file (the
-service account and administrators; see Deploy), and prefer `https://` URLs so codes can't be read off the network. .NET
-drops the `Authorization` header when a URL redirects, so a redirected call arrives without it.
+service account and administrators; see Deploy), and prefer `https://` URLs so codes can't be read off the network.
+Rubidium does not follow HTTP redirects (`3xx` responses fail like any other non-`2xx` status), so a redirect never
+silently drops the `Authorization` header or reports a login page as `200 OK`; point `Url` directly at the final endpoint.
 
 ### Cron expressions
 
@@ -289,7 +291,7 @@ sc.exe delete Rubidium
 
   | Code | Message in event 7023 | Meaning |
   |---|---|---|
-  | 13 | The data is invalid. | `appsettings.json` or the server settings file is malformed, or a setting is invalid, including the `Rubidium:Logging` settings. |
+  | 13 | The data is invalid. | `appsettings.json` or the server settings file is malformed, or a setting is invalid, unknown, or of the wrong type, including the `Rubidium:Logging` settings. |
   | 1064 | An exception occurred in the service... | Any other error, such as a log folder that can't be written. |
 
   Read the newest log file; configuration errors are listed there. If there is no new log file,
@@ -299,7 +301,7 @@ sc.exe delete Rubidium
   code is the same as above. Note that a console runs as you, not as the service account, so it won't
   show a permission problem that only the service account has.
 - **The service stopped by itself while running.** A failed call never stops the service, but an unexpected
-  internal error in a schedule's thread does: the log has an `[FTL]` line with the schedule name and the error,
+  internal error in a schedule does: the log has an `[FTL]` line with the schedule name and the error,
   and the service stops gracefully with event 7023 and code 1064 (again without the restart actions). Start it
   again once the cause is understood.
 - **A schedule never runs.** Check that it is enabled and that the `Started:` line in the log shows the next run

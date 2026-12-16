@@ -3,13 +3,13 @@ namespace Rubidium.Scheduling;
 internal static class Waiting
 {
     /// <summary>
-    /// Longest single wait. The thread wakes at least this often and recomputes the time left, so system clock
+    /// Longest single wait. The runner wakes at least this often and recomputes the time left, so system clock
     /// changes and sleep/resume are picked up within this interval.
     /// </summary>
     public static readonly TimeSpan MaxSlice = TimeSpan.FromMinutes(1);
 
-    /// <summary>Waits until <paramref name="target"/>, in slices of at most <see cref="MaxSlice"/>. False if stopped.</summary>
-    public static bool Until(TimeProvider time, DateTimeOffset target, CancellationToken stopping)
+    /// <summary>Waits asynchronously until <paramref name="target"/>, in slices of at most <see cref="MaxSlice"/>. False if stopped.</summary>
+    public static async Task<bool> UntilAsync(TimeProvider time, DateTimeOffset target, CancellationToken stopping)
     {
         while (!stopping.IsCancellationRequested)
         {
@@ -17,12 +17,9 @@ internal static class Waiting
             if (remaining <= TimeSpan.Zero)
                 return true;
 
-            using var elapsed = new ManualResetEventSlim();
-            using var timer = time.CreateTimer(static state => ((ManualResetEventSlim)state!).Set(), elapsed,
-                remaining < MaxSlice ? remaining : MaxSlice, Timeout.InfiniteTimeSpan);
             try
             {
-                elapsed.Wait(stopping);
+                await Task.Delay(remaining < MaxSlice ? remaining : MaxSlice, time, stopping).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

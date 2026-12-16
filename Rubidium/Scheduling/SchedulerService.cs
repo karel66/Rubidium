@@ -4,8 +4,8 @@ using Rubidium.Http;
 namespace Rubidium.Scheduling;
 
 /// <summary>
-/// Starts one <see cref="ScheduleRunner"/> thread per enabled schedule and stops them with the service. If a runner
-/// thread fails unexpectedly, the whole service stops with <see cref="ExitCodes.Error"/>.
+/// Starts one isolated <see cref="ScheduleRunner"/> loop per enabled schedule and stops them with the service. If a
+/// runner hits an unexpected internal error, the whole service stops with <see cref="ExitCodes.Error"/>.
 /// </summary>
 public sealed class SchedulerService(
     ScheduleSet schedules,
@@ -40,7 +40,7 @@ public sealed class SchedulerService(
     }
 
     /// <summary>
-    /// Signals every runner to stop (which also cancels requests in flight) and waits for the threads to end,
+    /// Signals every runner to stop (which also cancels requests in flight) and awaits all runner tasks together
     /// until the host's shutdown timeout cancels <paramref name="cancellationToken"/>. Never throws: an error here
     /// is logged and recorded as the exit code, because by the time the host rethrew it the SCM would already have
     /// been told the service stopped cleanly.
@@ -51,7 +51,7 @@ public sealed class SchedulerService(
         try
         {
             // The token is cancelled even if a callback throws, so the runners still see the stop.
-            await _stopping.CancelAsync();
+            await _stopping.CancelAsync().ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -60,21 +60,13 @@ public sealed class SchedulerService(
 
         try
         {
-            // Always wait for the threads, so none is still calling a URL while the host disposes its services.
-            await Task.Run(() =>
-            {
-                foreach (var runner in _runners)
-                {
-                    while (!runner.Join(TimeSpan.FromMilliseconds(100)))
-                    {
-                        if (cancellationToken.IsCancellationRequested)
-                        {
-                            logger.LogWarning("[{Schedule}] Thread did not stop before the shutdown timeout.", runner.Schedule.Name);
-                            break;
-                        }
-                    }
-                }
-            }, CancellationToken.None);
+            // Wait for every runner to finish so none is still calling a URL while the host disposes its services.
+            await Task.WhenAll(_runners.Select(r => r.Completion)).WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            foreach (var runner in _runners.Where(r => r.IsRunning))
+                logger.LogWarning("[{Schedule}] Schedule did not stop before the shutdown timeout.", runner.Schedule.Name);
         }
         catch (Exception ex)
         {
