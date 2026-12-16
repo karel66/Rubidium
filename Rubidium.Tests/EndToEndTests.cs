@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Rubidium.Authentication;
 using Rubidium.Hosting;
@@ -34,24 +35,19 @@ public sealed class EndToEndTests : IDisposable
             Directory.Delete(_root, recursive: true);
     }
 
-    private (IHost Host, Serilog.Core.Logger Logger) BuildHost(Dictionary<string, string?> settings)
+    private IHost BuildHost(Dictionary<string, string?> settings)
     {
         settings.TryAdd("Rubidium:Seed", TestSeed.Value);
         return BuildHost(settings, []);
     }
 
     /// <summary>The same builder as Program; <paramref name="settings"/> override every other source.</summary>
-    private (IHost Host, Serilog.Core.Logger Logger) BuildHost(Dictionary<string, string?> settings, string[] args)
-    {
-        Startup? startup = null;
-        var host = Program.CreateHostBuilder(
+    private IHost BuildHost(Dictionary<string, string?> settings, string[] args) =>
+        Program.CreateHostBuilder(
                 ["--contentRoot", AppFolder, "--environment", Environments.Production, .. args],
-                baseDirectory: _root,
-                startupCreated: s => startup = s)
+                baseDirectory: _root)
             .ConfigureAppConfiguration(config => config.AddInMemoryCollection(settings))
             .Build();
-        return (host, startup!.Logger!);
-    }
 
     private string ReadLog() =>
         string.Concat(Directory.GetFiles(Path.Combine(_root, "logs"), "rubidium-*.log").Order().Select(File.ReadAllText));
@@ -61,7 +57,7 @@ public sealed class EndToEndTests : IDisposable
     {
         var ct = TestContext.Current.CancellationToken;
         using var server = new TestWebServer();
-        var (host, logger) = BuildHost(new()
+        using (var host = BuildHost(new()
         {
             ["Rubidium:Schedules:0:Name"] = "ok",
             ["Rubidium:Schedules:0:Cron"] = "* * * * * *",
@@ -71,10 +67,7 @@ public sealed class EndToEndTests : IDisposable
             ["Rubidium:Schedules:1:Url"] = server.Url("status/500").ToString(),
             ["Rubidium:Schedules:2:Name"] = "parked",
             ["Rubidium:Schedules:2:Enabled"] = "false",
-        });
-
-        using (logger)
-        using (host)
+        }))
         {
             await host.StartAsync(ct);
             var seedKey = Base32.Decode(TestSeed.Value);
@@ -114,21 +107,29 @@ public sealed class EndToEndTests : IDisposable
     [Fact]
     public async Task Invalid_configuration_stops_startup_and_lists_every_error()
     {
-        var (host, logger) = BuildHost(new()
+        using var host = BuildHost(new()
         {
             ["Rubidium:Schedules:0:Name"] = "bad",
             ["Rubidium:Schedules:0:Cron"] = "every day",
             ["Rubidium:Schedules:0:Url"] = "app.local/run",
         });
 
-        using (logger)
-        using (host)
-        {
-            var ex = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync(TestContext.Current.CancellationToken));
+        var ex = await Assert.ThrowsAsync<OptionsValidationException>(() => host.StartAsync(TestContext.Current.CancellationToken));
 
-            Assert.Contains(ex.Failures, f => f.StartsWith("Schedule 'bad': Cron 'every day' is invalid"));
-            Assert.Contains(ex.Failures, f => f.StartsWith("Schedule 'bad': Url 'app.local/run'"));
-        }
+        Assert.Contains(ex.Failures, f => f.StartsWith("Schedule 'bad': Cron 'every day' is invalid"));
+        Assert.Contains(ex.Failures, f => f.StartsWith("Schedule 'bad': Url 'app.local/run'"));
+    }
+
+    [Theory]
+    [InlineData("Rubidium:DefaultTimeoutSeconds", "thirty")]
+    [InlineData("Rubidium:TypoSetting", "123")]
+    public async Task Unconvertible_or_unknown_settings_fail_startup_with_invalid_configuration_exit_code(string key, string value)
+    {
+        using var host = BuildHost(new() { [key] = value });
+
+        var ex = await Assert.ThrowsAsync<InvalidConfigurationException>(() =>
+            host.StartAsync(TestContext.Current.CancellationToken));
+        Assert.Equal(ExitCodes.InvalidConfiguration, ExitCodes.For(ex));
     }
 
     [Fact]
@@ -145,18 +146,14 @@ public sealed class EndToEndTests : IDisposable
             """);
 
         Assert.Equal(Path.Combine(_root, "config", "appsettings.json"), ServerSettings.PathFor(AppFolder));
-        var (host, logger) = BuildHost([], ["--Rubidium:DefaultTimeZone=FLE Standard Time"]);
-        using (logger)
-        using (host)
-        {
-            var options = host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value;
+        using var host = BuildHost([], ["--Rubidium:DefaultTimeZone=FLE Standard Time"]);
+        var options = host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value;
 
-            Assert.Equal(serverSeed, options.Seed);                       // server file over appsettings.json
-            Assert.Equal("server-job", Assert.Single(options.Schedules).Name);
-            Assert.True(options.Schedules[0].Enabled);
-            Assert.Equal(9, options.Logging.RetainedFileCount);            // kept from appsettings.json
-            Assert.Equal("FLE Standard Time", options.DefaultTimeZone);   // command line over the server file
-        }
+        Assert.Equal(serverSeed, options.Seed);                       // server file over appsettings.json
+        Assert.Equal("server-job", Assert.Single(options.Schedules).Name);
+        Assert.True(options.Schedules[0].Enabled);
+        Assert.Equal(9, options.Logging.RetainedFileCount);            // kept from appsettings.json
+        Assert.Equal("FLE Standard Time", options.DefaultTimeZone);   // command line over the server file
     }
 
     [Fact]
@@ -169,16 +166,13 @@ public sealed class EndToEndTests : IDisposable
                 { "Name": "usual", "Cron": "0 3 * * *", "Url": "http://127.0.0.1:5000/usual" } ] } }
             """);
 
-        var (host, logger) = BuildHost([]);
-        using (host)
+        using (var host = BuildHost([]))
         {
-            using (logger)
-            {
-                ServerSettings.LogWhereFrom(host, logger);
-                var schedules = host.Services.GetRequiredService<ScheduleSet>().Enabled;
+            var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger(Program.ServiceName);
+            ServerSettings.LogWhereFrom(host, logger);
+            var schedules = host.Services.GetRequiredService<ScheduleSet>().Enabled;
 
-                Assert.Equal([TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(45)], schedules.Select(s => s.Timeout));
-            }
+            Assert.Equal([TimeSpan.FromSeconds(300), TimeSpan.FromSeconds(45)], schedules.Select(s => s.Timeout));
         }
 
         Assert.Contains("[INF] Server settings read from ", ReadLog());
@@ -187,35 +181,25 @@ public sealed class EndToEndTests : IDisposable
     [Fact]
     public void ScheduleSet_cannot_be_resolved_from_invalid_configuration()
     {
-        var (host, logger) = BuildHost(new() { ["Rubidium:Seed"] = "too-short" });
-        using (logger)
-        using (host)
-        {
-            Assert.Throws<OptionsValidationException>(() => host.Services.GetRequiredService<ScheduleSet>());
-        }
+        using var host = BuildHost(new() { ["Rubidium:Seed"] = "too-short" });
+        Assert.Throws<OptionsValidationException>(() => host.Services.GetRequiredService<ScheduleSet>());
     }
 
     [Fact]
     public void The_rubidium_client_uses_the_handler_with_the_connect_timeout()
     {
-        var (host, logger) = BuildHost([]);
-        using (logger)
-        using (host)
-        {
-            var handler = host.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(ActionInvoker.HttpClientName);
-            while (handler is DelegatingHandler { InnerHandler: { } inner })
-                handler = inner; // past the factory's logging and lifetime handlers to the primary one
+        using var host = BuildHost([]);
+        var handler = host.Services.GetRequiredService<IHttpMessageHandlerFactory>().CreateHandler(ActionInvoker.HttpClientName);
+        while (handler is DelegatingHandler { InnerHandler: { } inner })
+            handler = inner; // past the factory's logging and lifetime handlers to the primary one
 
-            Assert.Equal(ActionInvoker.ConnectTimeout, Assert.IsType<SocketsHttpHandler>(handler).ConnectTimeout);
-        }
+        Assert.Equal(ActionInvoker.ConnectTimeout, Assert.IsType<SocketsHttpHandler>(handler).ConnectTimeout);
     }
 
     [Fact]
     public void A_missing_server_settings_file_is_fine()
     {
-        var (host, logger) = BuildHost(new() { ["Rubidium:Schedules:0:Name"] = "only", ["Rubidium:Schedules:0:Cron"] = "0 2 * * *", ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:5000/" });
-        using (logger)
-        using (host)
-            Assert.Equal("only", Assert.Single(host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value.Schedules).Name);
+        using var host = BuildHost(new() { ["Rubidium:Schedules:0:Name"] = "only", ["Rubidium:Schedules:0:Cron"] = "0 2 * * *", ["Rubidium:Schedules:0:Url"] = "http://127.0.0.1:5000/" });
+        Assert.Equal("only", Assert.Single(host.Services.GetRequiredService<IOptions<RubidiumOptions>>().Value.Schedules).Name);
     }
 }

@@ -6,7 +6,6 @@ using Rubidium.Logging;
 using Rubidium.Options;
 using Rubidium.Scheduling;
 using Serilog;
-using Serilog.Core;
 
 namespace Rubidium;
 
@@ -23,12 +22,6 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
 
     public IHostEnvironment Environment { get; } = environment;
 
-    /// <summary>
-    /// The file logger, once <see cref="ConfigureLogging"/> has created it. The caller owns it and disposes it at
-    /// exit, which flushes the last lines; until it exists, errors can only go to the console or event log.
-    /// </summary>
-    public Logger? Logger { get; private set; }
-
     /// <summary>Starts the log file, then adds Rubidium's services.</summary>
     public void ConfigureServices(IServiceCollection services)
     {
@@ -38,14 +31,15 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
 
     /// <summary>
     /// Replaces all logging providers (including the Event Log one that UseWindowsService adds) with the rolling
-    /// file logger. Throws if the log settings are invalid or the folder can't be written.
+    /// file logger owned and disposed by the host. Throws if the log settings are invalid or the folder can't be written.
     /// </summary>
-    public Logger ConfigureLogging(IServiceCollection services)
+    public void ConfigureLogging(IServiceCollection services)
     {
-        FileLoggingOptions options;
+        var options = new FileLoggingOptions();
         try
         {
-            options = Configuration.GetSection(FileLoggingOptions.SectionPath).Get<FileLoggingOptions>() ?? new();
+            Configuration.GetSection(FileLoggingOptions.SectionPath)
+                .Bind(options, binder => binder.ErrorOnUnknownConfiguration = true);
         }
         catch (InvalidOperationException ex)
         {
@@ -53,17 +47,16 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
             throw new InvalidConfigurationException(
                 $"The {FileLoggingOptions.SectionPath} settings are invalid, so no log file could be started: {ex.Message} {ex.InnerException?.Message}".TrimEnd(), ex);
         }
-        Logger = FileLogging.CreateLogger(options, baseDirectory, writeToConsole: Environment.IsDevelopment());
+        var logger = FileLogging.CreateLogger(options, baseDirectory, writeToConsole: Environment.IsDevelopment());
         services.AddLogging(logging => logging.ClearProviders());
-        services.AddSerilog(Logger, dispose: false);
-        return Logger;
+        services.AddSerilog(logger, dispose: true);
     }
 
     /// <summary>Adds the options (validated at startup), the HTTP invoker and the scheduler.</summary>
     public void ConfigureRubidium(IServiceCollection services)
     {
         services.AddOptions<RubidiumOptions>()
-            .Bind(Configuration.GetSection(RubidiumOptions.SectionName))
+            .Configure(options => OptionsBinding.Bind(Configuration.GetSection(RubidiumOptions.SectionName), options))
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<RubidiumOptions>, RubidiumOptionsValidator>();
         // Reading Value runs the validation first, so only valid schedules get here.
@@ -85,7 +78,7 @@ public sealed class Startup(IConfiguration configuration, IHostEnvironment envir
 
         services.AddSingleton<ServiceFailure>();
 
-        // One thread per enabled schedule; see ScheduleRunner.
+        // One runner per enabled schedule; see ScheduleRunner.
         services.AddHostedService<SchedulerService>();
     }
 }

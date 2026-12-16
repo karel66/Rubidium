@@ -12,8 +12,8 @@ public class OptionsTests
     {
         values.TryAdd("Rubidium:Seed", TestSeed.Value);
         var options = new RubidiumOptions();
-        new ConfigurationBuilder().AddInMemoryCollection(values).Build()
-            .GetSection(RubidiumOptions.SectionName).Bind(options);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        OptionsBinding.Bind(config.GetSection(RubidiumOptions.SectionName), options);
         return options;
     }
 
@@ -249,6 +249,16 @@ public class OptionsTests
         values["Rubidium:Seed"] = TestSeed.Value.ToLowerInvariant();
 
         Assert.Empty(Errors(Bind(values)));
+    }
+
+    [Fact]
+    public void Unknown_setting_throws_invalid_configuration()
+    {
+        var values = OneSchedule();
+        values["Rubidium:Schedules:0:TimoutSeconds"] = "60";
+
+        var ex = Assert.Throws<Rubidium.Hosting.InvalidConfigurationException>(() => Bind(values));
+        Assert.Contains("TimoutSeconds", ex.Message);
     }
 
     [Fact]

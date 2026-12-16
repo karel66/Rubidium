@@ -33,12 +33,12 @@ public static class ServerSettings
     }
 
     /// <summary>Logs where the settings came from.</summary>
-    public static void LogWhereFrom(IHost host, Serilog.ILogger logger)
+    public static void LogWhereFrom(IHost host, ILogger logger)
     {
         var path = PathFor(host.Services.GetRequiredService<IHostEnvironment>().ContentRootPath);
         if (File.Exists(path))
-            logger.Information("Server settings read from {Path}.", path);
+            logger.LogInformation("Server settings read from {Path}.", path);
         else
-            logger.Information("No server settings file at {Path}; using appsettings.json only.", path);
+            logger.LogInformation("No server settings file at {Path}; using appsettings.json only.", path);
     }
 }

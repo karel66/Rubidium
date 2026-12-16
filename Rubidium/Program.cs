@@ -14,71 +14,73 @@ public static class Program
 
     public static int Main(string[] args)
     {
-        Startup? startup = null;
         IHost host;
         try
         {
             // Reads appsettings.json, starts the log file and registers the services (Startup.ConfigureServices).
-            host = CreateHostBuilder(args, startupCreated: s => startup = s).Build();
+            host = CreateHostBuilder(args).Build();
         }
         catch (Exception ex)
         {
-            if (startup?.Logger is { } startedLogger)
-            {
-                using (startedLogger)
-                    startedLogger.Fatal(ex, "Rubidium did not start because of an error.");
-            }
-            else
-            {
-                // appsettings.json is malformed, the log settings are wrong or the log folder can't be written.
-                ServiceExit.ReportWithoutLogFile(ex);
-            }
+            // appsettings.json is malformed, the log settings are wrong or the log folder can't be written.
+            ServiceExit.ReportWithoutLogFile(ex);
             return ServiceExit.WithoutHost(ExitCodes.For(ex));
         }
 
-        // A successful Build ran Startup.ConfigureServices, which created the logger.
-        var logger = startup!.Logger!;
-
-        // Last resort for an exception on a thread Rubidium doesn't guard: the process can't be saved, but the
-        // reason gets into the log file before it ends.
-        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        using (host) // disposing the host disposes Serilog and flushes the last lines to the file
         {
-            logger.Fatal(e.ExceptionObject as Exception, "Rubidium crashed because of an unexpected error.");
-            logger.Dispose();
-        };
+            var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger(ServiceName);
 
-        using (logger) // disposing flushes the last lines to the file
-        using (host)
-        {
-            ServerSettings.LogWhereFrom(host, logger);
+            // Last resort for an exception on a thread Rubidium doesn't guard: the process can't be saved, but the
+            // reason gets into the log file before it ends.
+            void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
+            {
+                logger.LogCritical(e.ExceptionObject as Exception, "Rubidium crashed because of an unexpected error.");
+                host.Dispose();
+            }
 
+            AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
             try
             {
-                host.Start();
-            }
-            catch (OptionsValidationException ex)
-            {
-                // The host has already logged this exception with its stack trace; here just list what to fix.
-                logger.Fatal("Rubidium did not start because the configuration is invalid:{Errors}",
-                    string.Concat(ex.Failures.Select(f => System.Environment.NewLine + "  - " + f)));
-                return ServiceExit.StopHost(host, ExitCodes.InvalidConfiguration);
-            }
-            catch (Exception ex)
-            {
-                logger.Fatal(ex, "Rubidium did not start because of an error.");
-                return ServiceExit.StopHost(host, ExitCodes.Error);
-            }
+                ServerSettings.LogWhereFrom(host, logger);
 
-            try
-            {
-                host.WaitForShutdown();
-                // Non-zero if a schedule thread failed or stopping went wrong; the SCM got the same code.
-                return host.Services.GetRequiredService<ServiceFailure>().ExitCode;
+                try
+                {
+                    host.Start();
+                }
+                catch (OptionsValidationException ex)
+                {
+                    // The host has already logged this exception with its stack trace; here just list what to fix.
+                    logger.LogCritical("Rubidium did not start because the configuration is invalid:{Errors}",
+                        string.Concat(ex.Failures.Select(f => System.Environment.NewLine + "  - " + f)));
+                    return ServiceExit.StopHost(host, ExitCodes.InvalidConfiguration);
+                }
+                catch (InvalidConfigurationException ex)
+                {
+                    logger.LogCritical("Rubidium did not start because the configuration is invalid: {Message}", ex.Message);
+                    return ServiceExit.StopHost(host, ExitCodes.InvalidConfiguration);
+                }
+                catch (Exception ex)
+                {
+                    logger.LogCritical(ex, "Rubidium did not start because of an error.");
+                    return ServiceExit.StopHost(host, ExitCodes.Error);
+                }
+
+                try
+                {
+                    host.WaitForShutdown();
+                    // Non-zero if a schedule failed unexpectedly or stopping went wrong; the SCM got the same code.
+                    return host.Services.GetRequiredService<ServiceFailure>().ExitCode;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogCritical(ex, "Rubidium stopped because of an error.");
+                    return ServiceExit.StopHost(host, ExitCodes.Error);
+                }
             }
-            catch (Exception ex)
+            finally
             {
-                logger.Fatal(ex, "Rubidium stopped because of an error.");
-                return ServiceExit.StopHost(host, ExitCodes.Error);
+                AppDomain.CurrentDomain.UnhandledException -= OnUnhandledException;
             }
         }
     }
@@ -89,16 +91,12 @@ public static class Program
     /// </summary>
     /// <param name="args">Command-line arguments; they override every settings file.</param>
     /// <param name="baseDirectory">Folder a relative log directory is resolved against; defaults to the exe's folder.</param>
-    /// <param name="startupCreated">Receives the Startup before it runs, so its logger is reachable if Build fails.</param>
-    public static IHostBuilder CreateHostBuilder(string[] args, string? baseDirectory = null, Action<Startup>? startupCreated = null) =>
+    public static IHostBuilder CreateHostBuilder(string[] args, string? baseDirectory = null) =>
         Host.CreateDefaultBuilder(args)
             .UseWindowsService(options => options.ServiceName = ServiceName)
             .ConfigureAppConfiguration((context, config) =>
                 ServerSettings.AddTo(config, ServerSettings.PathFor(context.HostingEnvironment.ContentRootPath)))
             .ConfigureServices((context, services) =>
-            {
-                var startup = new Startup(context.Configuration, context.HostingEnvironment, baseDirectory ?? AppContext.BaseDirectory);
-                startupCreated?.Invoke(startup);
-                startup.ConfigureServices(services);
-            });
+                new Startup(context.Configuration, context.HostingEnvironment, baseDirectory ?? AppContext.BaseDirectory)
+                    .ConfigureServices(services));
 }
