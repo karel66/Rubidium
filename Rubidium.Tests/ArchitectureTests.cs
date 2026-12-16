@@ -19,7 +19,7 @@ public class ArchitectureTests
     [InlineData("Logging", new string[] { })]
     [InlineData("Http", new string[] { })]
     [InlineData("Scheduling", new[] { "Http" })]
-    [InlineData("Options", new[] { "Scheduling", "Authentication", "Logging" })]
+    [InlineData("Options", new[] { "Scheduling", "Authentication" })]
     public void Module_depends_only_on_its_allowed_modules(string module, string[] allowed)
     {
         var forbidden = Modules.Where(m => m != module && !allowed.Contains(m)).Select(m => $"Rubidium.{m}").ToArray();

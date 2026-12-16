@@ -1,5 +1,3 @@
-using Rubidium.Logging;
-
 namespace Rubidium.Options;
 
 public sealed class RubidiumOptions
@@ -18,7 +16,11 @@ public sealed class RubidiumOptions
     /// </summary>
     public string Seed { get; set; } = "";
 
-    public FileLoggingOptions Logging { get; set; } = new();
+    /// <summary>
+    /// The Rubidium:Logging section, declared only so strict binding accepts the key. Startup.ConfigureLogging binds
+    /// and validates it on its own, before the log file starts; nothing here reads it.
+    /// </summary>
+    public IConfigurationSection? Logging { get; set; }
 
     public List<ScheduleOptions> Schedules { get; set; } = [];
 }

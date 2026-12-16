@@ -107,6 +107,38 @@ public sealed class FileLoggingTests : IDisposable
     }
 
     [Fact]
+    public void Settings_bind_from_the_rubidium_logging_section()
+    {
+        static FileLoggingOptions Bind(Dictionary<string, string?> values)
+        {
+            var options = new FileLoggingOptions();
+            new ConfigurationBuilder().AddInMemoryCollection(values).Build()
+                .GetSection(FileLoggingOptions.SectionPath)
+                .Bind(options, binder => binder.ErrorOnUnknownConfiguration = true); // as Startup.ConfigureLogging does
+            return options;
+        }
+
+        var defaults = Bind([]);
+        Assert.Equal("logs", defaults.Directory);
+        Assert.Equal(Serilog.Events.LogEventLevel.Information, defaults.MinimumLevel);
+        Assert.Equal(Serilog.RollingInterval.Day, defaults.RollingInterval);
+
+        var all = Bind(new()
+        {
+            ["Rubidium:Logging:Directory"] = @"C:\Logs\Rubidium",
+            ["Rubidium:Logging:MinimumLevel"] = "Warning",
+            ["Rubidium:Logging:RollingInterval"] = "Hour",
+            ["Rubidium:Logging:RetainedFileCount"] = "7",
+            ["Rubidium:Logging:FileSizeLimitMB"] = "5",
+        });
+        Assert.Equal(@"C:\Logs\Rubidium", all.Directory);
+        Assert.Equal(Serilog.Events.LogEventLevel.Warning, all.MinimumLevel);
+        Assert.Equal(Serilog.RollingInterval.Hour, all.RollingInterval);
+        Assert.Equal(7, all.RetainedFileCount);
+        Assert.Equal(5, all.FileSizeLimitMB);
+    }
+
+    [Fact]
     public void Invalid_settings_throw()
     {
         var ex = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() =>

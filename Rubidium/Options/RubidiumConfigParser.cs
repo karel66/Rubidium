@@ -23,7 +23,7 @@ public sealed class RubidiumConfigParser(TimeProvider timeProvider)
     private ParsedRubidiumConfig Build(RubidiumOptions options)
     {
         Interlocked.Increment(ref _parseCount);
-        var errors = new List<string>(options.Logging.Validate());
+        var errors = new List<string>(); // Rubidium:Logging is validated by Startup.ConfigureLogging
 
         if (!Totp.TryCreate(options.Seed, timeProvider, out var totp, out var seedError))
             errors.Add($"Rubidium:{seedError}");

@@ -1,8 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Rubidium.Options;
 using Rubidium.Tests.Support;
-using Serilog;
-using Serilog.Events;
 
 namespace Rubidium.Tests;
 
@@ -37,9 +35,6 @@ public class OptionsTests
         var options = Bind(OneSchedule());
 
         Assert.Equal("Local", options.DefaultTimeZone);
-        Assert.Equal("logs", options.Logging.Directory);
-        Assert.Equal(LogEventLevel.Information, options.Logging.MinimumLevel);
-        Assert.Equal(RollingInterval.Day, options.Logging.RollingInterval);
         var schedule = Assert.Single(options.Schedules);
         Assert.True(schedule.Enabled);
         Assert.Null(schedule.TimeZone);
@@ -66,11 +61,6 @@ public class OptionsTests
         });
 
         Assert.Equal("UTC", options.DefaultTimeZone);
-        Assert.Equal(@"C:\Logs\Rubidium", options.Logging.Directory);
-        Assert.Equal(LogEventLevel.Warning, options.Logging.MinimumLevel);
-        Assert.Equal(RollingInterval.Hour, options.Logging.RollingInterval);
-        Assert.Equal(7, options.Logging.RetainedFileCount);
-        Assert.Equal(5, options.Logging.FileSizeLimitMB);
         Assert.Equal("Europe/Tallinn", options.Schedules[0].TimeZone);
         Assert.False(options.Schedules[1].Enabled);
         Assert.Empty(Errors(options));
@@ -202,20 +192,12 @@ public class OptionsTests
     }
 
     [Fact]
-    public void Bad_defaults_and_logging_settings_fail()
+    public void Bad_defaults_fail()
     {
         var values = OneSchedule();
         values["Rubidium:DefaultTimeZone"] = "Nowhere";
-        values["Rubidium:Logging:Directory"] = " ";
-        values["Rubidium:Logging:RetainedFileCount"] = "0";
-        values["Rubidium:Logging:FileSizeLimitMB"] = "0";
 
-        var errors = Errors(Bind(values));
-
-        Assert.Contains(errors, e => e.Contains("DefaultTimeZone"));
-        Assert.Contains(errors, e => e.Contains("Logging:Directory"));
-        Assert.Contains(errors, e => e.Contains("RetainedFileCount"));
-        Assert.Contains(errors, e => e.Contains("FileSizeLimitMB"));
+        Assert.Contains(Errors(Bind(values)), e => e.Contains("DefaultTimeZone"));
     }
 
     [Fact]

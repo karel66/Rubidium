@@ -133,6 +133,15 @@ public sealed class EndToEndTests : IDisposable
     }
 
     [Fact]
+    public void An_unknown_logging_setting_fails_startup_with_invalid_configuration_exit_code()
+    {
+        var ex = Assert.Throws<OptionsValidationException>(() => BuildHost(new() { ["Rubidium:Logging:Typo"] = "1" }));
+
+        Assert.Contains("Typo", ex.Message);
+        Assert.Equal(ExitCodes.InvalidConfiguration, ExitCodes.For(ex));
+    }
+
+    [Fact]
     public void Server_settings_override_appsettings_and_the_command_line_overrides_both()
     {
         const string serverSeed = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
@@ -152,7 +161,8 @@ public sealed class EndToEndTests : IDisposable
         Assert.Equal(serverSeed, options.Seed);                       // server file over appsettings.json
         Assert.Equal("server-job", Assert.Single(options.Schedules).Name);
         Assert.True(options.Schedules[0].Enabled);
-        Assert.Equal(9, options.Logging.RetainedFileCount);            // kept from appsettings.json
+        Assert.Equal(9, host.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>()
+            .GetValue<int>("Rubidium:Logging:RetainedFileCount"));      // kept from appsettings.json
         Assert.Equal("FLE Standard Time", options.DefaultTimeZone);   // command line over the server file
     }
 
