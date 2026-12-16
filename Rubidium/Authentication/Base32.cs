@@ -1,4 +1,4 @@
-namespace Rubidium.Http;
+namespace Rubidium.Authentication;
 
 /// <summary>RFC 4648 base32 (A-Z, 2-7) decoding. Case-insensitive; padding ('=') is not accepted.</summary>
 internal static class Base32

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using Microsoft.Extensions.Options;
-using Rubidium.Options;
 
 namespace Rubidium.Hosting;
 

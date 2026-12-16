@@ -14,8 +14,8 @@ public class ArchitectureTests
 
     [Theory]
     [InlineData("Authentication", new string[] { })]
-    [InlineData("Hosting", new string[] { }, Skip = "Task 2")]
-    [InlineData("Logging", new[] { "Hosting" }, Skip = "Task 2")]
+    [InlineData("Hosting", new string[] { })]
+    [InlineData("Logging", new[] { "Hosting" })]
     [InlineData("Http", new[] { "Authentication" }, Skip = "Task 3")]
     [InlineData("Scheduling", new[] { "Http", "Hosting" }, Skip = "Task 4")]
     [InlineData("Options", new[] { "Scheduling", "Http", "Authentication", "Logging" })]

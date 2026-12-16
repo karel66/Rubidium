@@ -1,4 +1,4 @@
-using Rubidium.Options;
+using Rubidium.Hosting;
 using Serilog;
 using Serilog.Core;
 using Serilog.Events;

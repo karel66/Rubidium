@@ -1,11 +1,11 @@
 using Serilog;
 using Serilog.Events;
 
-namespace Rubidium.Options;
+namespace Rubidium.Logging;
 
 public sealed class FileLoggingOptions
 {
-    public const string SectionPath = $"{RubidiumOptions.SectionName}:Logging";
+    public const string SectionPath = "Rubidium:Logging";
 
     /// <summary>Log folder. Relative paths are taken from the exe folder; environment variables are expanded.</summary>
     public string Directory { get; set; } = "logs";

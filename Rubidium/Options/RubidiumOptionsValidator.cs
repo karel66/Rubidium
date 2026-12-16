@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Options;
-using Rubidium.Http;
+using Rubidium.Authentication;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Options;

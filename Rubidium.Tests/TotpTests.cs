@@ -1,6 +1,6 @@
 using System.Text;
 using Microsoft.Extensions.Time.Testing;
-using Rubidium.Http;
+using Rubidium.Authentication;
 using Rubidium.Tests.Support;
 
 namespace Rubidium.Tests;

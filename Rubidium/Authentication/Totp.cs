@@ -2,7 +2,7 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 
-namespace Rubidium.Http;
+namespace Rubidium.Authentication;
 
 /// <summary>
 /// Time-based one-time password (RFC 6238): HMAC-SHA1, 8 digits, a new code every second. The server that checks

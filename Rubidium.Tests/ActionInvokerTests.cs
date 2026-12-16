@@ -1,5 +1,6 @@
 using System.Net;
 using Microsoft.Extensions.Time.Testing;
+using Rubidium.Authentication;
 using Rubidium.Http;
 using Rubidium.Scheduling;
 using Rubidium.Tests.Support;

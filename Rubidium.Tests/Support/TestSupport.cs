@@ -5,6 +5,7 @@ using Microsoft.Extensions.Hosting.Internal;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using Rubidium.Authentication;
 using Rubidium.Hosting;
 using Rubidium.Http;
 using Rubidium.Scheduling;

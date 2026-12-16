@@ -28,6 +28,10 @@ public class OptionsTests
     };
 
     [Fact]
+    public void Logging_section_is_under_the_rubidium_section() =>
+        Assert.Equal(RubidiumOptions.SectionName + ":Logging", Rubidium.Logging.FileLoggingOptions.SectionPath);
+
+    [Fact]
     public void Unconfigured_values_use_defaults()
     {
         var options = Bind(OneSchedule());

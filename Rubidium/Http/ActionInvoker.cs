@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using Rubidium.Authentication;
 using Rubidium.Scheduling;
 
 namespace Rubidium.Http;

@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Configuration;
+using Rubidium.Hosting;
 using Rubidium.Logging;
 using Rubidium.Options;
 

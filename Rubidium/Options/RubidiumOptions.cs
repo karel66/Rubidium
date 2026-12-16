@@ -1,3 +1,5 @@
+using Rubidium.Logging;
+
 namespace Rubidium.Options;
 
 public sealed class RubidiumOptions
