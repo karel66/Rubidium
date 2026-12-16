@@ -6,28 +6,12 @@ namespace Rubidium.Scheduling;
 /// Runs one schedule on its own dedicated thread: wait for the next occurrence, call the action URL, repeat.
 /// Because the loop is sequential, runs of the same schedule never overlap. If a run lasts past later
 /// occurrences, those are skipped (logged as a warning), not caught up.
-/// A failed call is retried every minute until it succeeds or the next scheduled run is due (a timed-out call
-/// isn't retried); it never ends the schedule. Any other error ends the thread: it is logged as
+/// A failed call is retried as <see cref="RetryPolicy"/> says; it never ends the schedule. Any other error ends the thread: it is logged as
 /// Critical and reported through <c>onFatal</c>, instead of escaping the thread and crashing the process.
 /// </summary>
 public sealed class ScheduleRunner(
     Schedule schedule, ActionInvoker invoker, TimeProvider timeProvider, ILogger logger, Action<Exception>? onFatal = null)
 {
-    /// <summary>
-    /// Longest single wait. The thread wakes at least this often and recomputes the time left, so system clock
-    /// changes and sleep/resume are picked up within this interval.
-    /// </summary>
-    public static readonly TimeSpan MaxWaitSlice = TimeSpan.FromMinutes(1);
-
-    /// <summary>Wait between a failed call and its retry.</summary>
-    public static readonly TimeSpan RetryInterval = TimeSpan.FromMinutes(1);
-
-    /// <summary>
-    /// Extra room a retry must leave before the next run, beyond the schedule's timeout: the retry can
-    /// start a little late and a timeout can arrive a little late.
-    /// </summary>
-    public static readonly TimeSpan RetryMargin = TimeSpan.FromSeconds(5);
-
     private const string TimeFormat = "yyyy-MM-dd HH:mm:ss zzz";
 
     private Thread? _thread;
@@ -79,7 +63,7 @@ public sealed class ScheduleRunner(
         logger.LogInformation("[{Schedule}] Started: {Cron} -> GET {Url}, time zone {TimeZone}, timeout {Timeout} s; next run {Next}",
             schedule.Name, schedule.CronText, schedule.LogUrl, schedule.TimeZone.Id, schedule.Timeout.TotalSeconds, Format(next));
 
-        while (next is not null && WaitUntil(next.Value, stopping))
+        while (next is not null && Waiting.Until(timeProvider, next.Value, stopping))
         {
             next = RunOccurrence(next.Value, stopping);
             if (stopping.IsCancellationRequested)
@@ -94,10 +78,8 @@ public sealed class ScheduleRunner(
     }
 
     /// <summary>
-    /// Calls the URL for the occurrence due at <paramref name="ran"/>. A failed call is retried every
-    /// <see cref="RetryInterval"/> until it succeeds, as long as the retry can finish (time out at the latest)
-    /// before the next scheduled run, which otherwise takes over. A timed-out call isn't retried: the target may
-    /// still be working on it. Returns the next occurrence; returns at once if the service is stopping.
+    /// Calls the URL for the occurrence due at <paramref name="ran"/>, with retries as <see cref="RetryPolicy"/> says.
+    /// Returns the next occurrence; returns at once if the service is stopping.
     /// </summary>
     private DateTimeOffset? RunOccurrence(DateTimeOffset ran, CancellationToken stopping)
     {
@@ -136,27 +118,16 @@ public sealed class ScheduleRunner(
             }
 
             var error = unexpected is null ? result!.Error : $"Unexpected error: {unexpected.Message}";
-            if (result is { TimedOut: true })
+            if (RetryPolicy.RetryAt(result, now, next, schedule.Timeout) is { } retryAt)
             {
-                logger.LogError("[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; not retried, as it may still be running; next run {Next}",
-                    schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, Format(next));
-                WarnIfSkipped(ran, attemptStarted, duration, now);
-                return next;
-            }
-
-            // The retry must be over, even if it times out, before the next run is due.
-            var retryAt = now + RetryInterval;
-            if (next is null || retryAt + schedule.Timeout + RetryMargin <= next)
-            {
-                logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; retrying at {RetryAt}",
-                    schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, Format(retryAt));
-                if (!WaitUntil(retryAt, stopping))
+                LogFailure(unexpected, duration, onAttempt, error, "retrying at " + Format(retryAt));
+                if (!Waiting.Until(timeProvider, retryAt, stopping))
                     return null;
                 continue;
             }
 
-            logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; next run {Next}",
-                schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, Format(next));
+            LogFailure(unexpected, duration, onAttempt, error,
+                (result is { TimedOut: true } ? "not retried, as it may still be running; " : "") + "next run " + Format(next));
             WarnIfSkipped(ran, attemptStarted, duration, now);
             return next;
         }
@@ -179,29 +150,10 @@ public sealed class ScheduleRunner(
                 schedule.Name, skipped);
     }
 
-    /// <summary>Waits until <paramref name="target"/>, in slices of at most <see cref="MaxWaitSlice"/>. False if stopped.</summary>
-    private bool WaitUntil(DateTimeOffset target, CancellationToken stopping)
-    {
-        while (!stopping.IsCancellationRequested)
-        {
-            var remaining = target - timeProvider.GetUtcNow();
-            if (remaining <= TimeSpan.Zero)
-                return true;
-
-            using var elapsed = new ManualResetEventSlim();
-            using var timer = timeProvider.CreateTimer(static state => ((ManualResetEventSlim)state!).Set(), elapsed,
-                remaining < MaxWaitSlice ? remaining : MaxWaitSlice, Timeout.InfiniteTimeSpan);
-            try
-            {
-                elapsed.Wait(stopping);
-            }
-            catch (OperationCanceledException)
-            {
-                return false;
-            }
-        }
-        return false;
-    }
+    /// <summary>One line for every failed attempt; <paramref name="then"/> says what happens next.</summary>
+    private void LogFailure(Exception? unexpected, TimeSpan duration, string onAttempt, string? error, string then) =>
+        logger.LogError(unexpected, "[{Schedule}] GET {Url} failed after {Duration} ms{OnAttempt}: {Error}; {Then}",
+            schedule.Name, schedule.LogUrl, Milliseconds(duration), onAttempt, error, then);
 
     /// <summary>
     /// Next occurrence after the one just run. Counting from the later of the two times means a clock stepped back

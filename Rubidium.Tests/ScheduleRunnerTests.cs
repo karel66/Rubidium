@@ -60,8 +60,8 @@ public sealed class ScheduleRunnerTests : IDisposable
     {
         Start("0 2 * * *"); // next run is 14 hours away
 
-        Assert.Equal(ScheduleRunner.MaxWaitSlice, _h.RunnerClock.CompleteNextWait());
-        Assert.Equal(ScheduleRunner.MaxWaitSlice, _h.RunnerClock.NextWait());
+        Assert.Equal(Waiting.MaxSlice, _h.RunnerClock.CompleteNextWait());
+        Assert.Equal(Waiting.MaxSlice, _h.RunnerClock.NextWait());
 
         // The system clock jumps to just before the run: the runner notices at the end of the current slice.
         _h.Clock.SetUtcNow(new DateTimeOffset(2026, 12, 9, 1, 59, 59, 500, TimeSpan.Zero));
@@ -171,8 +171,8 @@ public sealed class ScheduleRunnerTests : IDisposable
         Start("0 */5 * * * *"); // 12:05, 12:10, ...
 
         WaitForFirstRunAtFivePast();
-        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
-        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.CompleteNextWait());
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.CompleteNextWait());
         _h.RunnerClock.NextWait(); // succeeded: now waiting for 12:10
 
         Assert.Equal([Harness.Start.AddMinutes(5), Harness.Start.AddMinutes(6), Harness.Start.AddMinutes(7)],
@@ -196,9 +196,9 @@ public sealed class ScheduleRunnerTests : IDisposable
 
         WaitForFirstRunAtFivePast();
         for (var retry = 0; retry < 4; retry++) // 12:06, 12:07, 12:08, 12:09
-            Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
+            Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.CompleteNextWait());
         _h.RunnerClock.CompleteNextWait(); // 12:09 failed; a retry at 12:10 would meet the next run, so that takes over
-        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.NextWait()); // the 12:10 run failed and waits to retry
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.NextWait()); // the 12:10 run failed and waits to retry
 
         Assert.Equal(Enumerable.Range(5, 6).Select(m => Harness.Start.AddMinutes(m)), _h.Http.Requests.Select(r => r.At));
         var errors = Logs(LogLevel.Error).Select(e => e.Message).ToList();
@@ -234,8 +234,8 @@ public sealed class ScheduleRunnerTests : IDisposable
         Start("0 */5 * * * *", timeoutSeconds: 120);
 
         WaitForFirstRunAtFivePast();
-        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait()); // 12:06 + 2:05 is before 12:10
-        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait()); // 12:07 + 2:05 too
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.CompleteNextWait()); // 12:06 + 2:05 is before 12:10
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.CompleteNextWait()); // 12:07 + 2:05 too
         _h.RunnerClock.NextWait(); // 12:07 failed; a retry at 12:08 could run until 12:10:05, so it waits for 12:10
 
         Assert.Equal(3, _h.Http.Requests.Count);
@@ -256,7 +256,7 @@ public sealed class ScheduleRunnerTests : IDisposable
         Start("0 */5 * * * *");
 
         WaitForFirstRunAtFivePast();
-        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.NextWait()); // waiting for the retry
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.NextWait()); // waiting for the retry
 
         Assert.Equal("[job] GET http://app.local/job failed after 0 ms: HTTP 503 Service Unavailable; retrying at 2026-12-08 12:09:25 +00:00",
             Assert.Single(Logs(LogLevel.Error)).Message);
@@ -314,7 +314,7 @@ public sealed class ScheduleRunnerTests : IDisposable
         Start("0 */5 * * * *");
 
         WaitForFirstRunAtFivePast();
-        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.CompleteNextWait());
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.CompleteNextWait());
         _h.RunnerClock.NextWait();
 
         var error = Assert.Single(Logs(LogLevel.Error));
@@ -329,7 +329,7 @@ public sealed class ScheduleRunnerTests : IDisposable
         _h.Http.Respond = (_, _) => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
         var runner = Start("0 */5 * * * *");
         WaitForFirstRunAtFivePast();
-        Assert.Equal(ScheduleRunner.RetryInterval, _h.RunnerClock.NextWait());
+        Assert.Equal(RetryPolicy.Interval, _h.RunnerClock.NextWait());
 
         _stopping.Cancel();
 
