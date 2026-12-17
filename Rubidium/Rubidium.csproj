@@ -2,6 +2,20 @@
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+		<SelfContained>true</SelfContained>
+		<CopyRefAssembliesToPublishDirectory>true</CopyRefAssembliesToPublishDirectory>
+		<RunAnalyzersDuringLiveAnalysis>false</RunAnalyzersDuringLiveAnalysis>
+		<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+		<Version>6.15.0</Version>
+		<AssemblyFileVersion>6.15.0.010101</AssemblyFileVersion>
+		<AssemblyVersion>6.15.0.010101</AssemblyVersion>
+		<Company></Company>
+		<Product>Rubidium</Product>
+		<ProduceReferenceAssembly>False</ProduceReferenceAssembly>
+		<AssemblyName>Rubidium</AssemblyName>
+		<RootNamespace>Rubidium</RootNamespace>
+		<PlatformTarget>AnyCPU</PlatformTarget>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
